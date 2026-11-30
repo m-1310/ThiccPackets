@@ -16,7 +16,7 @@ const { rateBytes, normalizeLimit, SpeedMeter } = require('../src/rates.js');
 async function until(read, failure = 'condition timed out') {
   const end = Date.now() + 6000;
   while (Date.now() < end) {
-    const value = read();
+    const value = await read();
     if (value) return value;
     await wait(20);
   }
@@ -355,7 +355,16 @@ test('a replacement that changes again retains the original range data', async t
   const setup = await fixture(t, (request, response) => rangedFile(request, response, body, { invalid }));
   const engine = setup.manager();
   const id = engine.add(setup.base + '/verify?old');
-  await until(() => engine.jobs[0].received > 65536 && engine.jobs[0].segments);
+  await until(async () => {
+    const job = engine.jobs[0];
+    if (!job.segments) return false;
+    try {
+      return (await fs.stat(job.part + '.0')).size > 0;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  }, 'the first segment was not written');
   await engine.action(id, 'pause');
   await until(() => !engine.running.has(id));
   const job = engine.jobs[0];

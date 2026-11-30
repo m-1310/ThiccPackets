@@ -7,7 +7,7 @@
 | Win32 x64 desktop | Packaged launch, OS Downloads, sandboxed IPC, a verified download, and protected URL persistence. |
 | Google Chrome on Windows | Unpacked install, native messaging, direct link handoff, page picking, automatic capture, and browser fallback. |
 | Microsoft Edge on Windows | Unpacked install, native messaging, direct link handoff, page picking, automatic capture, and browser fallback. |
-| Mozilla Firefox | Temporary add-on installation. Native messaging and transfer coverage require the Firefox run results below. |
+| Mozilla Firefox 161 on Windows | Temporary add-on installation, popup connection check, native link handoff, and byte-for-byte verification of the saved file. |
 | macOS | Local cross-built DMGs can be inspected on Windows. Native Apple Silicon and Intel build and launch verification runs in GitHub Actions. |
 
 Run `npm run lint` and `npm test`. For the native helper, run `go test ./bridge/main.go ./bridge/main_test.go`. Use `npm audit --audit-level=high` to gate high and critical advisories. The dependency audit currently reports a moderate advisory through Electron Builder's development-only minimatch dependency chain. The app package has no npm runtime dependencies.
