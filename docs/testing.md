@@ -4,11 +4,13 @@
 | --- | --- |
 | Node transfer tests | Rate conversion and sharing, live cap updates, queue limits, retries, idle timeout, sequential and segmented resume, URL replacement, checksums, and protected persistence. |
 | Go native host tests | Chromium and Gecko caller checks, frame size validation. |
-| Win32 x64 desktop | Packaged launch, OS Downloads, sandboxed IPC, a verified download, and protected URL persistence. |
+| Win32 x64 desktop | NSIS install, packaged launch, OS Downloads, sandboxed IPC, a verified download, protected URL persistence, and uninstall. |
 | Google Chrome on Windows | Unpacked install, native messaging, direct link handoff, page picking, automatic capture, and browser fallback. |
 | Microsoft Edge on Windows | Unpacked install, native messaging, direct link handoff, page picking, automatic capture, and browser fallback. |
 | Mozilla Firefox 161 on Windows | Temporary add-on installation, popup connection check, native link handoff, and byte-for-byte verification of the saved file. |
-| macOS | Local cross-built DMGs can be inspected on Windows. Native Apple Silicon and Intel build and launch verification runs in GitHub Actions. |
+| macOS Apple Silicon and Intel | Both native development DMGs built, mounted, and launched. The smoke test verified OS Downloads, IPC, SHA-256, and protected URL persistence. Browser handoff on macOS remains untested. |
+
+See the [0.3.0 build verification run](https://github.com/m-1310/ThiccPackets/actions/runs/46435274591) for the native smoke logs and development artifacts.
 
 Run `npm run lint` and `npm test`. For the native helper, run `go test ./bridge/main.go ./bridge/main_test.go`. Use `npm audit --audit-level=high` to gate high and critical advisories. The dependency audit currently reports a moderate advisory through Electron Builder's development-only minimatch dependency chain. The app package has no npm runtime dependencies.
 
