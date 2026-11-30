@@ -1,0 +1,10 @@
+name: Bug report
+description: Report a reproducible ThiccPackets problem.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Version, platform and steps
+      description: Include observed and expected behavior. Remove signed URLs, credentials and personal paths. Report vulnerabilities privately.
+    validations:
+      required: true

@@ -1,0 +1,9 @@
+name: Feature request
+description: Describe a download workflow you want to improve.
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow and expected outcome
+    validations:
+      required: true

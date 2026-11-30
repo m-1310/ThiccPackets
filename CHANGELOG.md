@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.3.0
+
+- Added per-file and shared speed limits, bit and byte units, and a rolling speed display.
+- Added replacement-link review, guarded segmented resume, SHA-256 checks, and OS-protected URL storage.
+- Added queue and history controls, download notifications, timeout settings, green light and dark themes, and settings backup and restore.
+- Added separate Chrome, Edge and Firefox packages plus native packaging and runtime checks in GitHub Actions.
+
+## 0.2.1
+
+- Fixed Windows timer credit loss when applying bandwidth limits. Verified a complete 8.43 GiB ISO against Microsoft’s SHA-256 after segmented pause and relaunch.

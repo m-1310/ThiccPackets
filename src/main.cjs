@@ -1,0 +1,297 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, safeStorage, Tray, Notification } = require('electron');
+const { DownloadManager } = require('./downloads.cjs');
+const { defaultSettings } = require('./preferences.cjs');
+const { connectChrome } = require('./chrome.cjs');
+const { requestPath, acceptBrowserRequest } = require('./browser-bridge.cjs');
+
+app.setName('ThiccPackets');
+app.enableSandbox();
+if (process.platform === 'win32') app.setAppUserModelId('app.thiccpackets.desktop');
+
+let window;
+let downloads;
+let tray;
+let closing = false;
+let shutdownComplete = false;
+const pending = [];
+const renderer = path.join(__dirname, 'index.html');
+const bridgeFlag = '--thiccpackets-url=';
+const icon = path.join(__dirname, 'icon.png');
+
+function encryptedURLs() {
+  const available = () => safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  const cache = new Map();
+  return {
+    encrypt(value) {
+      if (!available()) return null;
+      if (cache.has(value)) return cache.get(value);
+      let encrypted;
+      try { encrypted = safeStorage.encryptString(value).toString('base64'); }
+      catch { return null; }
+      if (cache.size >= 256) cache.delete(cache.keys().next().value);
+      cache.set(value, encrypted);
+      return encrypted;
+    },
+    decrypt(value) {
+      if (!available()) return null;
+      const result = safeStorage.decryptString(Buffer.from(value, 'base64'));
+      if (cache.size >= 256) cache.delete(cache.keys().next().value);
+      cache.set(result, value);
+      return result;
+    },
+    available
+  };
+}
+
+function applyDesktopSettings(settings) {
+  if (app.isPackaged && app.getLoginItemSettings().openAtLogin !== settings.startOnLogin) {
+    app.setLoginItemSettings({ openAtLogin: settings.startOnLogin });
+  }
+  if (settings.tray && !tray) {
+    tray = new Tray(icon);
+    tray.setToolTip('ThiccPackets');
+    tray.on('click', bringForward);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open ThiccPackets', click: bringForward },
+      { label: 'Quit', click: () => app.quit() }
+    ]));
+  } else if (!settings.tray && tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
+
+async function confirm(title, message, detail, button = 'Continue') {
+  const result = await dialog.showMessageBox(window, {
+    type: 'warning', title, message, detail, buttons: ['Cancel', button], defaultId: 0, cancelId: 0
+  });
+  return result.response === 1;
+}
+
+function queuedURL(argv) {
+  const parameter = argv.find(value => value.startsWith(bridgeFlag));
+  const value = parameter?.slice(bridgeFlag.length);
+  if (!value || value.length > 12000 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  return Buffer.from(value, 'base64url').toString('utf8');
+}
+
+function bringForward() {
+  if (!app.isReady()) return;
+  if (!window) createWindow();
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function acceptLink(link) {
+  if (!link) return;
+  if (!downloads) {
+    pending.push(link);
+    return;
+  }
+  try {
+    downloads.add(link);
+  } catch (error) {
+    dialog.showErrorBox('Could not queue download', error.message);
+  }
+}
+
+function acceptCommand({ link, mailbox }) {
+  if (!downloads) {
+    pending.push({ link, mailbox });
+    return;
+  }
+  if (mailbox) {
+    acceptBrowserRequest(mailbox, downloads, bringForward).catch(() => {});
+  } else {
+    acceptLink(link);
+    bringForward();
+  }
+}
+
+function createWindow() {
+  window = new BrowserWindow({
+    width: 1170,
+    height: 750,
+    minWidth: 740,
+    minHeight: 500,
+    backgroundColor: '#111213',
+    title: 'ThiccPackets',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  if (process.platform === 'darwin') app.dock.setIcon(icon);
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.once('ready-to-show', () => window?.show());
+  window.on('minimize', event => {
+    if (tray) {
+      event.preventDefault();
+      window?.hide();
+    }
+  });
+  window.on('closed', () => { window = null; });
+  window.loadFile(renderer);
+}
+
+function handle(name, operation) {
+  ipcMain.handle(name, async (event, ...args) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+      throw new Error('Unrecognized app window.');
+    }
+    return operation(...args);
+  });
+}
+
+function command(argv) {
+  return { link: queuedURL(argv), mailbox: requestPath(argv) };
+}
+
+if (!app.requestSingleInstanceLock(command(process.argv))) {
+  app.quit();
+} else {
+  acceptCommand(command(process.argv));
+  app.on('second-instance', (event, argv, cwd, data) => {
+    acceptCommand(data?.link || data?.mailbox ? data : command(argv));
+  });
+  app.whenReady().then(() => {
+    const protector = encryptedURLs();
+    const standardDownloads = app.getPath('downloads');
+    downloads = new DownloadManager({
+      database: path.join(app.getPath('userData'), 'transfers.json'),
+      directory: standardDownloads, protector
+    });
+    applyDesktopSettings(downloads.settings);
+    downloads.on('change', state => window?.webContents.send('downloads:change', state));
+    downloads.on('completed', ({ name, output }) => {
+      if (downloads.settings.notifications && Notification.isSupported()) {
+        const notification = new Notification({ title: 'Download complete', body: name });
+        notification.on('click', bringForward);
+        notification.show();
+      }
+      if (downloads.settings.autoOpen && /\.(?:png|jpe?g|webp|gif|mp4|webm|mp3|wav|flac)$/i.test(output)) {
+        shell.openPath(output).then(message => {
+          if (message) window?.webContents.send('downloads:notice', 'The completed file could not be opened.');
+        }).catch(() => window?.webContents.send('downloads:notice', 'The completed file could not be opened.'));
+      }
+    });
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+    handle('downloads:list', () => downloads.list());
+    handle('downloads:add', (url, options) => downloads.add(url, options));
+    handle('downloads:batch', (urls, options) => downloads.addBatch(urls, options));
+    handle('downloads:settings', (settings, directory) => {
+      downloads.configure(settings, directory);
+      applyDesktopSettings(downloads.settings);
+    });
+    handle('downloads:queue', (start, id) => downloads.queue(start === true, id));
+    handle('downloads:replacement-check', (id, url) => downloads.prepareReplacement(id, url));
+    handle('downloads:replacement-apply', (id, token, mode) => downloads.applyReplacement(id, token, mode));
+    handle('downloads:clear', async () => {
+      if (await confirm('Clear completed history', 'Clear completed downloads from history?',
+        'Files stay on disk.', 'Clear history')) downloads.clearCompleted();
+    });
+    handle('downloads:action', async (id, action, value) => {
+      if (typeof id !== 'string') return;
+      if (action === 'reveal' || action === 'open') {
+        const job = downloads.jobs.find(item => item.id === id);
+        if (job?.status !== 'completed') return;
+        await fs.access(job.output).catch(() => { throw new Error('The downloaded file is missing or inaccessible.'); });
+        if (action === 'reveal') shell.showItemInFolder(job.output);
+        else {
+          if (/\.(?:exe|msi|msix|bat|cmd|ps1|sh|app|pkg|dmg|js|vbs|scr|lnk|desktop)$/i.test(job.output) &&
+              !await confirm('Open a program or installer', 'Open ' + job.name + '?',
+                'Open executable files only when you trust their source.', 'Open')) return;
+          const error = await shell.openPath(job.output);
+          if (error) throw new Error('The operating system could not open this file.');
+        }
+        return;
+      }
+      if (action === 'copy') {
+        const job = downloads.jobs.find(item => item.id === id);
+        if (job?.url) clipboard.writeText(job.url);
+        return;
+      }
+      if (action === 'cancel' && downloads.settings.confirmCancel &&
+          !await confirm('Cancel download', 'Cancel this transfer?', 'Temporary download fragments will be removed.', 'Cancel transfer')) return;
+      return downloads.action(id, action, value);
+    });
+    handle('downloads:directory', async (draft = false, current) => {
+      const result = await dialog.showOpenDialog(window, {
+        defaultPath: typeof current === 'string' && path.isAbsolute(current) ? current : downloads.directory,
+        properties: ['openDirectory', 'createDirectory']
+      });
+      if (result.canceled) return null;
+      if (!draft) downloads.setDirectory(result.filePaths[0]);
+      return result.filePaths[0];
+    });
+    handle('downloads:default-directory', () => standardDownloads);
+    handle('settings:utility', async action => {
+      if (action === 'diagnostics') {
+        clipboard.writeText(JSON.stringify({ version: app.getVersion(), platform: process.platform, arch: process.arch,
+          protectedURLStorage: protector.available(), transfers: downloads.jobs.length, active: downloads.running.size }, null, 2));
+        return 'Diagnostics copied.';
+      }
+      if (action === 'reset') {
+        if (!await confirm('Reset settings', 'Restore default settings?', 'Transfer history and files stay in place.', 'Reset settings')) return;
+        downloads.configure(defaultSettings(3), standardDownloads);
+      } else if (action === 'export') {
+        const { canceled, filePath } = await dialog.showSaveDialog(window, {
+          defaultPath: 'ThiccPackets-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }]
+        });
+        if (canceled) return;
+        await fs.writeFile(filePath, JSON.stringify({ version: 1, directory: downloads.directory, settings: downloads.settings }, null, 2));
+        return 'Settings exported.';
+      } else if (action === 'import') {
+        const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+          properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }]
+        });
+        if (canceled) return;
+        if ((await fs.stat(filePaths[0])).size > 256 * 1024) throw new Error('The settings file is too large.');
+        const saved = JSON.parse(await fs.readFile(filePaths[0], 'utf8'));
+        if (saved.version !== 1 || typeof saved.settings !== 'object' || !saved.settings || typeof saved.directory !== 'string') {
+          throw new Error('Choose a ThiccPackets settings backup.');
+        }
+        downloads.configure(saved.settings, saved.directory);
+      } else {
+        return;
+      }
+      applyDesktopSettings(downloads.settings);
+      return 'Settings saved.';
+    });
+    handle('chrome:connect', connectChrome);
+    createWindow();
+    for (const input of pending.splice(0)) acceptCommand(input);
+    downloads.pump();
+  }).catch(error => {
+    dialog.showErrorBox('ThiccPackets could not start', error.message);
+    app.exit(1);
+  });
+  app.on('activate', bringForward);
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+  app.on('before-quit', event => {
+    if (!downloads || shutdownComplete) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    downloads.shutdown().catch(error => {
+      dialog.showErrorBox('Could not save downloads', error.message);
+    }).finally(() => {
+      shutdownComplete = true;
+      app.quit();
+    });
+  });
+}

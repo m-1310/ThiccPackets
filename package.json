@@ -1,0 +1,51 @@
+{
+  "name": "thiccpackets",
+  "version": "0.3.0",
+  "description": "Cross-platform download manager with browser integration and verified resume",
+  "author": "ThiccPackets contributors",
+  "license": "MIT",
+  "main": "src/main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "lint": "node scripts/lint.cjs",
+    "build:win": "node scripts/package-desktop.cjs win32",
+    "build:mac": "node scripts/package-desktop.cjs darwin",
+    "build:mac:preview": "node scripts/build-mac.cjs",
+    "build:extension": "node scripts/build-extension.cjs"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "@electron/get": "5.1.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "fflate": "0.8.3"
+  },
+  "build": {
+    "appId": "app.thiccpackets.desktop",
+    "productName": "ThiccPackets",
+    "files": ["src/**", "package.json"],
+    "extraResources": [
+      { "from": "build/bridge", "to": "bridge" },
+      { "from": "build/extensions/chrome", "to": "chrome-extension" },
+      { "from": "build/extensions/firefox", "to": "firefox-extension" }
+    ],
+    "directories": { "output": "dist" },
+    "win": {
+      "artifactName": "ThiccPackets-${version}-Windows-${arch}.exe",
+      "icon": "src/icon.png"
+    },
+    "mac": {
+      "artifactName": "ThiccPackets-${version}-macOS-${arch}.dmg",
+      "category": "public.app-category.utilities",
+      "minimumSystemVersion": "13.0",
+      "icon": "src/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

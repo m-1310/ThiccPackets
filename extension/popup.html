@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ThiccPackets</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>ThiccPackets</h1>
+  <form id="send-form">
+    <label for="url">Download URL</label>
+    <input id="url" type="url" placeholder="https://example.com/file.zip" required maxlength="8000">
+    <label class="check"><input id="send-later" type="checkbox"> Add paused</label>
+    <button class="primary">Send to desktop</button>
+  </form>
+  <p id="status" role="status"></p>
+  <div class="tools">
+    <button id="find-links" type="button">Find page links</button>
+    <button id="recent-files" type="button">Browser downloads</button>
+  </div>
+  <section id="results" aria-label="Found downloads" hidden>
+    <div class="result-head"><p id="result-count"></p><button id="select-all" type="button">Select all</button></div>
+    <input id="result-filter" type="search" placeholder="Filter links" aria-label="Filter links">
+    <div id="result-items"></div>
+    <button id="send-selection" type="button" class="primary" disabled>Send selected</button>
+  </section>
+  <details>
+    <summary>Browser settings</summary>
+    <form id="settings-form">
+      <label class="check"><input id="capture" type="checkbox"> Capture matching browser downloads</label>
+      <label for="types">File extensions</label><textarea id="types" rows="2"></textarea>
+      <label for="excluded">Excluded sites</label><textarea id="excluded" rows="2" placeholder="example.com"></textarea>
+      <p class="helper">Capture checks direct files of 1 MiB or more. Exclusions cover subdomains.</p>
+      <button type="submit">Save browser settings</button>
+      <button id="test-connection" type="button">Check desktop connection</button>
+    </form>
+  </details>
+</body>
+</html>

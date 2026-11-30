@@ -1,0 +1,146 @@
+name: Validate and package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - run: npm run build:extension
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extensions
+          path: dist/*.zip
+          if-no-files-found: error
+
+  packages:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            script: build:win
+            artifact: windows-x64
+            pattern: '*.exe'
+          - runner: macos-15
+            script: build:mac
+            artifact: macos-arm64
+            pattern: '*.dmg'
+          - runner: macos-15-intel
+            script: build:mac
+            artifact: macos-x64
+            pattern: '*.dmg'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - run: npm ci
+      - run: npm test
+      - run: go test ./bridge/main.go ./bridge/main_test.go
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: npm run ${{ matrix.script }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: npm run ${{ matrix.script }}
+        env:
+          TP_SIGNED_BUILD: '1'
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem dist/desktop -Filter 'ThiccPackets-*.exe' | Select-Object -First 1
+          if (-not $package) { throw 'Missing Windows installer' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and (Get-AuthenticodeSignature $package.FullName).Status -ne 'Valid') { throw 'Invalid publisher signature' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'thiccpackets-test-install'
+          $setup = Start-Process -FilePath $package.FullName -ArgumentList @('/S',('/D=' + $installDir)) -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw 'Windows installer failed' }
+          node scripts/smoke-desktop.cjs (Join-Path $installDir 'ThiccPackets.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'Uninstall *.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw 'Missing uninstaller' }
+          $result = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw 'Windows uninstaller failed' }
+      - if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(find dist/desktop -maxdepth 1 -name 'ThiccPackets-*.dmg' -print -quit)
+          test -n "$image"
+          mount_dir=$(mktemp -d)
+          install_dir=$(mktemp -d)
+          hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          ditto "$mount_dir/ThiccPackets.app" "$install_dir/ThiccPackets.app"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            codesign --verify --deep --strict "$install_dir/ThiccPackets.app"
+            xcrun stapler validate "$install_dir/ThiccPackets.app"
+          fi
+          node scripts/smoke-desktop.cjs "$install_dir/ThiccPackets.app/Contents/MacOS/ThiccPackets"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/desktop/${{ matrix.pattern }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, packages]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: release
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          test "$GITHUB_REF_NAME" = "v$version"
+          for file in Windows-x64.exe macOS-arm64.dmg macOS-x64.dmg Chrome.zip Edge.zip Firefox.zip; do
+            test -f "release/ThiccPackets-$version-$file"
+          done
+          node scripts/checksums.cjs release
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --notes-file docs/release-notes.md --title "ThiccPackets $version"

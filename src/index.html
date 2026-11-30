@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>ThiccPackets</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="rates.js" defer></script>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="packets" aria-hidden="true"><i></i><i></i><i></i></span>ThiccPackets</div>
+    <nav aria-label="Downloads">
+      <button type="button" data-view="all" aria-current="page"><span data-icon="download"></span>All downloads</button>
+      <button type="button" data-view="active"><span data-icon="bolt"></span>Queue</button>
+      <button type="button" data-view="completed"><span data-icon="check"></span>Completed</button>
+      <button type="button" data-view="history"><span data-icon="folder"></span>History</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <button type="button" id="scheduler"><span data-icon="clock"></span>Scheduler</button>
+      <button type="button" id="settings"><span data-icon="settings"></span>Settings</button>
+      <button type="button" id="integration"><span class="chrome-mark" aria-hidden="true"></span>Browser integration</button>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <div><h1 id="heading">Downloads</h1><p id="count"></p></div>
+      <button type="button" class="primary" id="add"><span data-icon="plus"></span>Add download</button>
+    </header>
+    <div class="toolbar">
+      <input id="search" type="search" aria-label="Search downloads" placeholder="Search downloads">
+      <select id="filter-category" aria-label="Filter by category"><option value="">All categories</option></select>
+      <select id="filter-queue" aria-label="Filter by queue" hidden><option value="">All queues</option></select>
+      <button type="button" class="secondary" id="queue-control"><span data-icon="pause"></span><span>Pause queue</span></button>
+      <button type="button" class="secondary" id="clear-history" hidden>Clear completed</button>
+    </div>
+    <div class="scroll">
+      <table aria-label="Download queue">
+        <colgroup><col class="file-col"><col class="progress-col"><col class="status-col"><col class="actions-col"></colgroup>
+        <thead><tr><th scope="col">File</th><th scope="col">Progress</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+      <section id="empty" hidden>
+        <span class="empty-icon" data-icon="download"></span>
+        <h2 id="empty-title">No downloads yet</h2>
+        <p id="empty-detail">Add a download link or send one from Chrome.</p>
+      </section>
+    </div>
+    <footer><span id="active-count">0 active</span><span id="speed">0 B/s</span></footer>
+  </main>
+
+  <dialog id="add-dialog">
+    <form id="add-form">
+      <div class="dialog-header"><h2>Add download</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+      <label for="download-url">Download URL</label>
+      <input id="download-url" type="url" placeholder="https://example.com/file.zip" maxlength="8000" aria-describedby="add-error" required autofocus>
+      <textarea id="batch-urls" rows="6" aria-label="Download URLs" aria-describedby="batch-hint add-error" placeholder="https://example.com/file[001-010].zip" hidden></textarea>
+      <p id="batch-hint" class="helper" hidden>One link per line. Use [001-010] to add a numbered range.</p>
+      <button type="button" class="text-button" id="batch-toggle">Paste multiple links</button>
+      <div class="field-line"><label for="add-category">Category</label><select id="add-category"></select></div>
+      <div class="field-line" id="add-queue-field" hidden><label for="add-queue">Queue</label><select id="add-queue"></select></div>
+      <details id="add-hash-field"><summary>SHA-256 verification</summary><label for="add-hash">Expected checksum</label><input id="add-hash" maxlength="64" spellcheck="false" autocomplete="off"></details>
+      <p class="save-to"><span>Save to</span><button type="button" class="text-button" id="choose-directory"></button></p>
+      <p id="add-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="secondary close">Cancel</button><button type="submit" class="secondary" value="later">Add paused</button><button class="primary" type="submit" value="now">Start download</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" class="wide-dialog">
+    <form id="settings-form" novalidate>
+      <div class="dialog-header"><h2>Settings</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+      <div class="settings-tabs" aria-label="Settings sections">
+        <button type="button" data-section="general" aria-pressed="true">General</button>
+        <button type="button" data-section="transfers" aria-pressed="false">Downloads</button>
+        <button type="button" data-section="speed" aria-pressed="false">Speed</button>
+        <button type="button" data-section="network" aria-pressed="false">Network</button>
+        <button type="button" data-section="categories" aria-pressed="false">Categories</button>
+        <button type="button" data-section="schedule" aria-pressed="false">Schedule</button>
+        <button type="button" data-section="advanced" aria-pressed="false">Advanced</button>
+      </div>
+      <section data-pane="general">
+        <div class="setting-row"><label for="default-folder">Default save location</label><div class="control-group"><input id="default-folder" readonly><button id="browse-default" class="secondary" type="button">Browse</button><button id="restore-folder" class="text-button" type="button">Default</button></div></div>
+        <div class="setting-row"><label for="appearance">Appearance</label><select id="appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
+        <label class="checked"><input id="notifications" type="checkbox">Notify when downloads finish</label>
+        <label class="checked"><input id="confirm-cancel" type="checkbox">Confirm before discarding partial files</label>
+        <label class="checked"><input id="start-login" type="checkbox">Start ThiccPackets at sign-in</label>
+        <label class="checked"><input id="use-tray" type="checkbox">Minimize to system tray</label>
+      </section>
+      <section data-pane="transfers" hidden>
+        <div class="setting-row"><label for="max-active">Simultaneous downloads</label><input id="max-active" type="number" min="1" max="12" required></div>
+        <div class="setting-row"><label for="connections">Connections per file</label><input id="connections" type="number" min="1" max="16" required></div>
+        <div class="setting-row"><label for="duplicates">Duplicate URLs</label><select id="duplicates"><option value="ask">Ask before adding</option><option value="skip">Skip duplicates</option><option value="allow">Allow duplicates</option></select></div>
+        <label class="checked"><input id="start-paused" type="checkbox">Add new links paused by default</label>
+        <label class="checked"><input id="resume-interrupted" type="checkbox">Resume interrupted transfers at launch</label>
+        <label class="checked"><input id="verify-integrity" type="checkbox">Verify server-provided checksums</label>
+        <label class="checked"><input id="auto-open" type="checkbox">Open completed image, audio, and video files</label>
+      </section>
+      <section data-pane="speed" hidden>
+        <div class="setting-row"><label for="speed-enabled">Global speed limit</label><div class="control-group"><input id="speed-enabled" type="checkbox"><input id="speed-limit" type="number" min="0" step="any" aria-label="Maximum speed"><select id="limit-unit" aria-label="Maximum speed unit"></select></div></div>
+        <div class="setting-row"><label for="display-unit">Speed display unit</label><select id="display-unit"></select></div>
+        <div class="setting-row"><label for="speed-refresh">Refresh interval (ms)</label><input id="speed-refresh" type="number" min="250" max="5000"></div>
+        <p class="helper">Turn the limit off to download at full speed. Set a per-file limit in Download details.</p>
+      </section>
+      <section data-pane="network" hidden>
+        <div class="setting-row"><label for="retries">Automatic retries</label><input id="retries" type="number" min="0" max="10" required></div>
+        <div class="setting-row"><label for="retry-delay">Initial retry interval (seconds)</label><input id="retry-delay" type="number" min=".25" step=".25"></div>
+        <div class="setting-row"><label for="connect-timeout">Response timeout (seconds)</label><input id="connect-timeout" type="number" min="1"></div>
+        <div class="setting-row"><label for="idle-timeout">Idle timeout (seconds)</label><input id="idle-timeout" type="number" min="1"></div>
+        <div class="setting-row"><label for="host-limits">Connection exceptions</label><div><textarea id="host-limits" rows="2" maxlength="4000" placeholder="example.com=1"></textarea><small class="helper">One hostname=connections rule per line</small></div></div>
+      </section>
+      <section data-pane="advanced" hidden>
+        <div class="detail-actions">
+          <button type="button" class="secondary" data-utility="export">Export saved settings</button>
+          <button type="button" class="secondary" data-utility="import">Import settings</button>
+          <button type="button" class="secondary" data-utility="reset">Reset settings</button>
+          <button type="button" class="secondary" data-utility="diagnostics">Copy diagnostics</button>
+        </div>
+        <p class="helper">Backups and diagnostics contain no download links or browser credentials.</p>
+      </section>
+      <section data-pane="categories" hidden>
+        <label class="checked"><input id="sort-folders" type="checkbox">Create category folders under the default save location</label>
+        <div id="category-settings"></div>
+        <button id="add-category-rule" type="button" class="secondary">Add category</button>
+      </section>
+      <section data-pane="schedule" hidden>
+        <div class="field-line"><label for="schedule-queue">Queue</label><select id="schedule-queue"></select>
+          <button type="button" class="secondary" id="new-queue">New queue</button>
+          <button type="button" class="secondary" id="remove-queue" hidden>Remove queue</button>
+        </div>
+        <div id="named-queue" hidden>
+          <div class="setting-row"><label for="queue-name">Name</label><input id="queue-name" maxlength="40"></div>
+          <div class="setting-row"><label for="queue-limit">Simultaneous downloads</label><div class="control-group"><input id="queue-limit" type="number" min="0" max="12"><span class="helper">0 uses the global limit</span></div></div>
+        </div>
+        <label class="checked"><input id="enable-schedule" type="checkbox">Only run the queue during scheduled hours</label>
+        <div class="setting-row"><label for="schedule-start">Start time</label><input id="schedule-start" type="time" required></div>
+        <div class="setting-row"><label for="schedule-end">Stop time</label><input id="schedule-end" type="time" required></div>
+        <fieldset><legend>Run on</legend><div id="schedule-days" class="day-list"></div></fieldset>
+        <p class="helper">Uses your local time. A window can continue past midnight. Keep ThiccPackets open to run scheduled downloads.</p>
+      </section>
+      <p id="settings-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="secondary close">Cancel</button><button type="submit" class="primary">Save settings</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="details-dialog" class="wide-dialog">
+    <div class="dialog-header"><h2 id="detail-name">Download details</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+    <p id="detail-status" role="status"></p>
+    <div id="detail-parts" class="segments" aria-label="Segment progress"></div>
+    <div class="field-line"><label for="detail-category">Category</label><select id="detail-category"></select></div>
+    <div class="field-line" id="detail-queue-field" hidden><label for="detail-queue">Queue</label><select id="detail-queue"></select></div>
+    <p class="helper" id="detail-folder"></p>
+    <div class="field-line"><label for="detail-url">Source URL</label><input id="detail-url" type="url" maxlength="8000"></div>
+    <div class="field-line"><label for="detail-limit-enabled">Speed limit</label><input id="detail-limit-enabled" type="checkbox">
+      <input id="detail-limit" type="number" step="any" min="0" aria-label="File speed limit"><select id="detail-limit-unit" aria-label="File speed limit unit"></select><button type="button" class="secondary" data-detail="speed">Apply</button></div>
+    <div class="field-line"><label for="detail-sha">SHA-256</label><input id="detail-sha" maxlength="64" spellcheck="false" placeholder="Expected checksum">
+      <button type="button" class="secondary" data-detail="checksum">Verify</button></div>
+    <p id="detail-verified" class="helper" hidden></p>
+    <p id="detail-error" class="error" role="alert" hidden></p>
+    <div class="detail-actions">
+      <button type="button" class="secondary" data-detail="copy">Copy URL</button>
+      <button type="button" class="secondary" data-detail="url">Check replacement URL</button>
+      <button type="button" class="secondary" data-detail="open">Open file</button>
+      <button type="button" class="secondary" data-detail="priority">Move to front</button>
+      <button type="button" class="secondary" data-detail="cancel">Cancel transfer</button>
+      <button type="button" class="secondary" data-detail="remove">Remove from history</button>
+    </div>
+  </dialog>
+  <dialog id="replacement-dialog" class="wide-dialog">
+    <div class="dialog-header"><h2>Review replacement link</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+    <p id="replace-description"></p>
+    <p id="replace-destination" class="helper"></p>
+    <table class="comparison"><thead><tr><th scope="col">Metadata</th><th scope="col">Original</th><th scope="col">Replacement</th></tr></thead><tbody id="replace-metadata"></tbody></table>
+    <p id="replace-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button type="button" class="secondary close">Back</button><button type="button" id="confirm-link" class="primary">Confirm</button></div>
+  </dialog>
+
+  <dialog id="chrome-dialog">
+    <div class="dialog-header"><h2>Browser integration</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+    <div class="field-line"><label for="browser-kind">Browser</label><select id="browser-kind">
+      <option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="firefox">Mozilla Firefox</option>
+    </select></div>
+    <p id="browser-instructions">After connecting, open chrome://extensions, enable Developer mode and load the revealed folder as an unpacked extension.</p>
+    <p>Right-click a direct download link and select <strong>Send to ThiccPackets</strong>.</p>
+    <p id="chrome-result" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="secondary close">Done</button><button type="button" class="primary" id="connect">Connect browser</button></div>
+  </dialog>
+  <p id="notice" role="alert" hidden></p>
+</body>
+</html>

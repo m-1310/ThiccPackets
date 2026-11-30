@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "ThiccPackets",
+  "description": "Send files, page links, and selected Chrome downloads to ThiccPackets.",
+  "version": "0.3.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyng/s0+hkPfn4zjdT4OOMva2X7zgeBdGoMWU6PBGGKDPaOyZe1AQRg6lT/HY9r9Ma2taQS1iIeLoodyhwBQ22foy1BWWINJdEV1tmq/jN2HswUnAVmDXuokq9QIhcaQ1dtv5b3oTisxKOSzpFZZLCkVIXw93COR26hl9mDxYJ/E7nrgqRkP1isx5GOgxfD8JAa6gbdjVxQNGtlMrPX8f5Cx0mzAg+Rbfg08qYKFp1nprF14RPOrukAKvtRgzu6v9Vk/YVIlvLzpDgyYbH+Yh8zE1zSQydgV94u9Srd8pcHw2B3qcfIHPqrTHa7L9stwciivDQRScr9QYYe/HJD+79wIDAQAB",
+  "permissions": ["contextMenus", "nativeMessaging", "storage", "activeTab", "scripting"],
+  "optional_permissions": ["downloads"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "ThiccPackets", "default_popup": "popup.html" }
+}
