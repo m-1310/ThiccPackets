@@ -40,7 +40,7 @@
       "artifactName": "ThiccPackets-${version}-macOS-${arch}.dmg",
       "category": "public.app-category.utilities",
       "minimumSystemVersion": "13.0",
-      "icon": "src/icon.png"
+      "icon": "build/mac-desktop-icon.png"
     },
     "nsis": {
       "oneClick": false,

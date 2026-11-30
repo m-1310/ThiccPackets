@@ -23,11 +23,15 @@ stageExtensions();
 buildBridge(target, arch);
 const cli = require.resolve('electron-builder/cli.js');
 const args = target === 'win32' ? ['--win', 'nsis'] : ['--mac', 'dmg'];
+if (target === 'darwin') {
+  execFileSync('/usr/bin/sips', ['-z', '1024', '1024', 'src/icon.png', '--out', 'build/mac-desktop-icon.png'],
+    { cwd: root, stdio: 'inherit' });
+}
 if (signed) {
   args.push('-c.forceCodeSigning=true');
   if (target === 'darwin') args.push('-c.mac.notarize=true');
 } else if (target === 'win32') args.push('-c.win.signExecutable=false');
-else args.push('-c.mac.identity=-', '-c.mac.notarize=false');
+else args.push('-c.mac.identity=-', '-c.mac.notarize=false', '-c.mac.hardenedRuntime=false');
 execFileSync(process.execPath, [cli, ...args, '-c.directories.output=dist/desktop', '--' + arch, '--publish', 'never'], {
   cwd: root, stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: signed ? 'true' : 'false' }
 });
