@@ -10,10 +10,11 @@ ThiccPackets is a desktop download manager for Windows and macOS. Keep large tra
 
 - Segmented downloads, pause and resume, retries with backoff, and category folders.
 - Search, history, numbered batches such as `file[001-010].zip`, and named queues with independent schedules.
-- Live speed limits for the whole app and individual transfers. Pick network or byte units.
+- Live speed limits for the whole app and individual transfers. New installs display Kbps or Mbps automatically. Byte units are available in Settings.
 - Replacement-link review with metadata, byte-range validation, and preservation of unverified partial downloads.
 - Optional SHA-256 verification, transfer notifications, and settings backups.
-- Browser handoff, current-page link picking, and optional capture rules with fall back to the browser on failed handoff.
+- Browser handoff with automatic desktop launch, direct-media discovery, and optional capture with browser fallback.
+- Saved-file dialog with Open file and Show in folder. Check for stable updates and download verified installers from Settings.
 
 ## Install
 
@@ -25,11 +26,13 @@ By default the app uses the account’s OS Downloads folder, including a redirec
 
 ### Browser extensions
 
-Open **Browser integration**, choose Chrome, Edge or Firefox and connect the native host. Load the revealed folder using your browser’s developer tools. Right-click a downloadable link or use the popup. The popup can test the native connection and configure opt-in capture. Installation and browser verification are documented in the [extension guide](docs/browser-extensions.md).
+Open **Settings → Browser integration**, choose Chrome, Edge or Firefox and connect the native host. Load the revealed folder using your browser’s developer tools. Right-click a downloadable link or use **Find files & media** in the popup. The popup can test the native connection and configure opt-in capture. Installation and browser verification are documented in the [extension guide](docs/browser-extensions.md).
 
 ## Speed and settings
 
-**Settings → Speed** controls the aggregate cap, display unit and refresh interval. Download details applies a per-file cap immediately. Turn either cap off for unlimited use at that level. **Downloads** configures concurrent files, range workers, duplicates, checksums and automatic resume. **Network** configures retries and timeouts. **Categories** and **Schedule** manage file routing and daily queue windows. **General** covers appearance, notifications, startup and tray behavior. **Advanced** backs up or resets settings and copies redacted diagnostics.
+**Settings → Speed** controls the aggregate cap, display unit and refresh interval. Download details applies a per-file cap immediately. Turn either cap off for unlimited use at that level. **Downloads** configures concurrent files, range workers, duplicates, checksums and automatic resume. **Network** configures retries and timeouts. **Categories** and **Scheduler** manage file routing and daily queue windows. **General** covers appearance, notifications, the saved-file dialog, startup and tray behavior. **Advanced** backs up or resets settings and copies redacted diagnostics.
+
+**Settings → Updates** checks the latest stable GitHub release and offers the installer that matches your operating system and architecture when GitHub provides a SHA-256 digest. ThiccPackets verifies the download before saving the installer. Open the installer when you’re ready to upgrade.
 
 [Speed measurement and IDM comparison](docs/speed.md)
 

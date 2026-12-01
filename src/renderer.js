@@ -19,12 +19,14 @@ const api = window.thiccpackets;
 const $ = selector => document.querySelector(selector);
 const tbody = $('#jobs');
 const addDialog = $('#add-dialog');
-const chromeDialog = $('#chrome-dialog');
 const addForm = $('#add-form');
 const urlField = $('#download-url');
 const batchField = $('#batch-urls');
 const settingsDialog = $('#settings-dialog');
 const detailsDialog = $('#details-dialog');
+const finishedDialog = $('#finished-dialog');
+const finishedFiles = $('#finished-files');
+const visibleRows = new Map();
 const labels = { queued: 'Queued', paused: 'Paused', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled' };
 const titles = { all: 'Downloads', active: 'Queue', completed: 'Completed', history: 'History' };
 const emptyText = {
@@ -205,10 +207,12 @@ function render(next = state) {
   $('#empty').hidden = visible.length > 0;
   $('#empty-title').textContent = query || filter || queueFilter ? 'No matching downloads' : emptyText[view][0];
   $('#empty-detail').textContent = query || filter || queueFilter ? 'Change the search or filters.' : emptyText[view][1];
-  const rows = new Map(Array.from(tbody.children, row => [row.dataset.id, row]));
+  const rows = new Map(visibleRows);
+  visibleRows.clear();
   visible.forEach((job, index) => {
     const row = rows.get(job.id) || newRow(job);
     rows.delete(job.id);
+    visibleRows.set(job.id, row);
     updateRow(row, job);
     if (tbody.children[index] !== row) tbody.insertBefore(row, tbody.children[index] || null);
   });
@@ -216,9 +220,26 @@ function render(next = state) {
   if (detailsDialog.open) refreshDetails();
 }
 
+function renderProgress(updates) {
+  const active = new Map(updates.map(job => [job.id, job]));
+  let speed = 0;
+  state.jobs = state.jobs.map(job => {
+    job = active.get(job.id) || job;
+    if (job.status === 'downloading') speed += job.speed;
+    return job;
+  });
+  for (const job of updates) {
+    const row = visibleRows.get(job.id);
+    if (row) updateRow(row, job);
+  }
+  $('#speed').textContent = rates.formatRate(speed, state.settings?.speedUnit);
+  if (detailsDialog.open && active.has(detailsId)) refreshDetails();
+}
+
 function applyTheme() {
   const appearance = state.settings?.appearance || 'dark';
-  document.documentElement.dataset.theme = appearance === 'system' ? (darkMode.matches ? 'dark' : 'light') : appearance;
+  const theme = appearance === 'system' ? (darkMode.matches ? 'dark' : 'light') : appearance;
+  if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme;
 }
 darkMode.addEventListener('change', applyTheme);
 
@@ -280,7 +301,6 @@ $('#queue-control').addEventListener('click', () => {
   const paused = state.queuePaused || state.queues.find(queue => queue.id === id)?.paused;
   api.queue(Boolean(paused), id).catch(notify);
 });
-$('#integration').addEventListener('click', () => chromeDialog.showModal());
 for (const button of document.querySelectorAll('dialog .close')) {
   button.addEventListener('click', () => button.closest('dialog').close());
 }
@@ -374,14 +394,17 @@ const numericSettings = { '#max-active': 'maxActive', '#connections': 'connectio
 const timeSettings = { '#retry-delay': 'retryDelay', '#connect-timeout': 'connectTimeout', '#idle-timeout': 'idleTimeout' };
 const toggleSettings = { '#notifications': 'notifications', '#confirm-cancel': 'confirmCancel', '#start-login': 'startOnLogin',
   '#use-tray': 'tray', '#start-paused': 'startPaused', '#resume-interrupted': 'resumeInterrupted',
-  '#verify-integrity': 'verifyIntegrity', '#auto-open': 'autoOpen' };
+  '#verify-integrity': 'verifyIntegrity', '#auto-open': 'autoOpen', '#completion-dialog': 'completionDialog' };
 const unitOptions = rates.units.map(unit => ({ id: unit, label: unit }));
-for (const selector of ['#limit-unit', '#display-unit', '#detail-limit-unit']) options($(selector), null, unitOptions);
+for (const selector of ['#limit-unit', '#detail-limit-unit']) options($(selector), null, unitOptions);
+options($('#display-unit'), { id: 'auto-bits', label: 'Automatic (Kbps / Mbps)' }, unitOptions);
 const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function settingSection(section) {
   for (const tab of settingsDialog.querySelectorAll('[data-section]')) tab.setAttribute('aria-pressed', String(tab.dataset.section === section));
   for (const pane of settingsDialog.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== section;
+  $('#settings-section-title').textContent = settingsDialog.querySelector('[aria-pressed="true"][data-section]').textContent;
+  $('.settings-content').scrollTop = 0;
 }
 
 function categoryRule({ id, label = '', extensions = '', folder = '' }) {
@@ -492,7 +515,6 @@ function openSettings(section = 'general') {
   settingsDialog.showModal();
 }
 $('#settings').addEventListener('click', () => openSettings());
-$('#scheduler').addEventListener('click', () => openSettings('schedule'));
 $('#restore-folder').addEventListener('click', async () => {
   try { $('#default-folder').value = await api.defaultDirectory(); } catch (error) { showSettingsError(error); }
 });
@@ -747,6 +769,59 @@ $('#browser-kind').addEventListener('change', event => {
     : 'Open ' + browser + '://extensions, enable Developer mode and load the revealed folder as an unpacked extension.';
 });
 
+function presentFinished() {
+  if (finishedFiles.childElementCount && !document.querySelector('dialog[open]')) finishedDialog.showModal();
+}
+
+function addFinished({ id, name, output, total }) {
+  if (finishedFiles.childElementCount === 30) finishedFiles.firstElementChild.remove();
+  const entry = create('article', 'finished-file');
+  const actions = create('div', 'detail-actions');
+  for (const [action, label] of [['open', 'Open file'], ['reveal', 'Show in folder']]) {
+    const button = create('button', 'secondary', label);
+    button.type = 'button';
+    button.addEventListener('click', () => api.action(id, action).catch(notify));
+    actions.append(button);
+  }
+  entry.append(create('strong', '', name), create('p', 'helper', bytes(total) + ' · ' + output), actions);
+  finishedFiles.append(entry);
+  $('#finished-title').textContent = finishedFiles.childElementCount === 1 ? 'Download complete' : 'Downloads complete';
+  presentFinished();
+}
+
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('close', dialog === finishedDialog ? () => finishedFiles.replaceChildren() : presentFinished);
+}
+
+$('#check-update').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const result = $('#update-result');
+  $('#view-release').hidden = $('#download-update').hidden = button.disabled = true;
+  result.textContent = 'Checking GitHub…';
+  try {
+    const release = await api.checkUpdate();
+    $('#view-release').hidden = !release.release;
+    $('#download-update').hidden = !release.asset;
+    result.textContent = release.status === 'no-release' ? 'There is no stable release published yet.'
+      : release.status === 'current' ? 'You have the latest stable version.'
+        : release.asset ? 'Version ' + release.version + ' is available.'
+          : 'Version ' + release.version + ' is available. This platform has no verified installer.';
+  } catch (error) { result.textContent = errorText(error); }
+  finally { button.disabled = false; }
+});
+$('#view-release').addEventListener('click', () => api.openRelease().catch(notify));
+$('#download-update').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await api.downloadUpdate();
+    $('#update-result').textContent = 'Installer added to Downloads. SHA-256 will be checked before it can be opened.';
+  } catch (error) { $('#update-result').textContent = errorText(error); }
+  finally { button.disabled = false; }
+});
+api.version().then(version => { $('#installed-version').textContent = version; }).catch(notify);
 api.onChange(render);
+api.onProgress(renderProgress);
+api.onFinished(addFinished);
 api.onNotice(message => toast(message, true));
 api.list().then(render, notify);

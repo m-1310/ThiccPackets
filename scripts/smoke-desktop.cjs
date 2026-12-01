@@ -76,6 +76,7 @@ async function smoke() {
     const standard = await evaluate('window.thiccpackets.defaultDirectory()');
     const initial = await evaluate('window.thiccpackets.list()');
     assert.equal(initial.directory, standard);
+    assert.equal(initial.settings.speedUnit, 'auto-bits');
     assert(path.isAbsolute(standard));
     if (process.platform === 'darwin') assert.equal(standard, path.join(os.homedir(), 'Downloads'));
     const directory = path.join(root, 'files');
@@ -90,6 +91,15 @@ async function smoke() {
     }, 'a completed and verified download');
     assert.equal(complete.verifiedSha256, sha256);
     assert.deepEqual(await fs.readFile(complete.output), payload);
+    await poll(() => evaluate('document.querySelector("#finished-dialog").open && document.querySelector("#finished-files").textContent.includes("test.bin")'),
+      'the saved-file dialog');
+    await evaluate('document.querySelector("#finished-dialog .close").click()');
+    assert(await evaluate(`document.querySelector("#settings").click();
+      [...document.querySelectorAll(".settings-tabs button")].every(tab => {
+        tab.click();
+        return !document.querySelector('[data-pane="' + tab.dataset.section + '"]').hidden;
+      })`));
+    await evaluate('document.querySelector("#settings-dialog .close").click()');
     const database = await fs.readFile(path.join(profile, 'transfers.json'), 'utf8');
     assert(!database.includes('private-smoke-marker'));
     console.log('Packaged desktop, default Downloads, IPC, SHA-256, and protected persistence passed on ' + process.platform + '/' + process.arch + '.');

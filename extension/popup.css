@@ -12,6 +12,7 @@ button:disabled { opacity: .55; cursor: wait; }
 p { line-height: 1.45; margin: 12px 0 0; color: #c4c8bb; }
 p:empty { display: none; }
 p[data-error="true"] { color: #ffaeaa; }
+#youtube-help a { color: #ccf474; }
 :focus-visible { outline: 2px solid #e9ffa7; outline-offset: 2px; }
 [hidden] { display: none !important; }
 .check, .result-row { display: flex; align-items: center; gap: 6px; }
@@ -26,3 +27,12 @@ summary { cursor: pointer; font-weight: 650; }
 details form { margin-top: 9px; }
 textarea { resize: vertical; }
 .helper { margin: 0; color: #aeb1a8; font-size: 12px; }
+@media (prefers-color-scheme: light) {
+  body { background: #f7f8f2; color: #20251b; }
+  label, p, .helper { color: #454d3c; }
+  input:not([type="checkbox"]), textarea, button { background: #fff; border-color: #a8b39c; }
+  #results, details { border-color: #c5cdbd; }
+  #youtube-help a { color: #36540c; }
+  p[data-error="true"] { color: #933626; }
+  :focus-visible { outline-color: #567a1e; }
+}

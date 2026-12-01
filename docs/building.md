@@ -23,4 +23,8 @@ Supply these through GitHub Secrets before an authorized maintainer pushes the v
 
 Check that the version matches `package.json`, update the changelog and release notes, and confirm CI on main. A matching `v<version>` tag requests signed builds. Release creation waits for installer and app smoke tests, publisher verification, Apple notarization, and all expected artifacts. The workflow publishes SHA-256 checksums alongside the binaries.
 
+Successful non-tag runs collect all native installers and extension ZIPs in a single `ThiccPackets-development-<run>` Actions artifact with `SHA256SUMS.txt`. The archive is retained for 30 days.
+
 Verify downloaded release files against `SHA256SUMS.txt`. Use `Get-FileHash -Algorithm SHA256` on Windows or `shasum -a 256` on macOS. Before upgrading, quit the app. Existing settings and history are read from the same app data directory. The first upgraded launch moves legacy saved URLs into OS-protected storage.
+
+The app checks the public GitHub stable release endpoint when requested under **Settings → Updates**. It accepts an installer for the current platform only when the asset URL matches the repository, tag, and filename, and GitHub supplies an SHA-256 digest. The desktop app verifies that digest during download. Installation is user-initiated.

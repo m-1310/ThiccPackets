@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Reduced transfer refresh overhead by sending progress for active rows only. Stopped background clocks when their corresponding features are inactive.
+- Grouped the green Settings interface and moved Scheduler and Browser integration into it. Added automatic Kbps/Mbps display and a saved-file dialog.
+- Improved direct file and media discovery, smaller browser capturable files, and redirects. Verified Chrome cold launch and fallback.
+- Added manual stable update checks, SHA-256-verified installer downloads, and a combined GitHub Actions archive.
+
 ## 0.3.0
 
 - Added per-file and shared speed limits, bit and byte units, and a rolling speed display.

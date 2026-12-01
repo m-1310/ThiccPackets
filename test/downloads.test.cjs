@@ -11,7 +11,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { DownloadManager, downloadURL, safeFilename } = require('../src/downloads.cjs');
 const { scheduleOpen } = require('../src/preferences.cjs');
 const { Bandwidth } = require('../src/bandwidth.cjs');
-const { rateBytes, normalizeLimit, SpeedMeter } = require('../src/rates.js');
+const { rateBytes, normalizeLimit, formatRate, SpeedMeter } = require('../src/rates.js');
 
 async function until(read, failure = 'condition timed out') {
   const end = Date.now() + 6000;
@@ -135,6 +135,12 @@ test('rejects unusable schemes and sanitizes names consistently across platforms
   assert.equal(safeFilename('../foo\\bar'), '_foo_bar');
 });
 
+test('automatic display switches from kilobits to megabits and keeps manual units', () => {
+  assert.equal(formatRate(125), '1 Kbps');
+  assert.equal(formatRate(125000), '1 Mbps');
+  assert.equal(formatRate(1024, 'KiB/s'), '1 KiB/s');
+});
+
 function rangedFile(request, response, body, { invalid = false, onRange = () => {} } = {}) {
   const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range || '');
   const start = range ? Number(range[1]) : 0;
@@ -166,9 +172,16 @@ test('splits a download across connections and resumes saved ranges after restar
   const setup = await fixture(t, (request, response) => rangedFile(request, response, body, {
     onRange(start, end, reply, tag) {
       ranges.push({ start, end, tag });
+      if (start === end) return;
       active++;
       peak = Math.max(active, peak);
-      reply.once('close', () => { active--; });
+      const settled = () => {
+        active--;
+        reply.off('finish', settled);
+        reply.off('close', settled);
+      };
+      reply.once('finish', settled);
+      reply.once('close', settled);
     }
   }));
   const engine = setup.manager();
@@ -177,6 +190,7 @@ test('splits a download across connections and resumes saved ranges after restar
   await until(() => engine.jobs[0].received >= 450000 && engine.jobs[0].segments);
   await engine.action(id, 'pause');
   await engine.shutdown();
+  await until(() => active === 0, 'the paused connections did not close');
   const saved = engine.jobs[0].segments.map(part => ({ ...part }));
   const requestCount = ranges.length;
   const restarted = setup.manager();

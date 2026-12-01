@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { EventEmitter } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
@@ -160,8 +159,8 @@ class DownloadManager extends EventEmitter {
     fs.mkdirSync(path.dirname(database), { recursive: true });
     this.restore();
     this.bandwidth.setBytes(rateBytes(this.settings.speedLimit));
-    this.clock = setInterval(() => this.tick(), 1000).unref();
-    this.speedClock = setInterval(() => this.sampleSpeeds(), 250).unref();
+    this.updateScheduleClock();
+    queueMicrotask(() => this.pump());
   }
 
   restore() {
@@ -255,16 +254,19 @@ class DownloadManager extends EventEmitter {
       settings: this.settings,
       queuePaused: this.queuePaused,
       queues: this.queueStates(),
-      jobs: this.jobs.map(job => {
-        const { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
-          addedAt, url, priority, segmentCount, queueId, phase, speedLimit, expectedSha256, verifiedSha256 } = job;
-        const segments = job.segments?.map((part, index) => ({
-          length: part.end - part.start + 1, received: this.running.get(id)?.progress?.[index] ?? part.received ?? 0
-        }));
-        return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
-          addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256 };
-      })
+      jobs: this.jobs.map(job => this.describeJob(job))
     };
+  }
+
+  describeJob(job) {
+    const { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
+      addedAt, url, priority, segmentCount, queueId, phase, speedLimit, expectedSha256, verifiedSha256 } = job;
+    const parts = this.running.get(id)?.progress;
+    const segments = job.segments?.map((part, index) => ({
+      length: part.end - part.start + 1, received: parts?.[index] ?? part.received ?? 0
+    }));
+    return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
+      addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256 };
   }
 
   changed(persist = true) {
@@ -290,6 +292,7 @@ class DownloadManager extends EventEmitter {
       if (!this.queueConfig(id)) this.pausedQueues.delete(id);
     }
     this.bandwidth.setBytes(rateBytes(settings.speedLimit));
+    this.updateScheduleClock();
     this.changed();
     this.tick();
   }
@@ -517,20 +520,29 @@ class DownloadManager extends EventEmitter {
     this.tick();
   }
 
+  updateScheduleClock() {
+    const scheduled = this.settings.schedule.enabled || this.settings.queues.some(queue => queue.schedule.enabled);
+    if (scheduled && !this.clock) this.clock = setInterval(() => this.tick(), 1000).unref();
+    if (!scheduled && this.clock) {
+      clearInterval(this.clock);
+      this.clock = null;
+    }
+  }
+
   tick() {
     const queues = this.queueStates();
     const signature = JSON.stringify(queues);
     const transition = this.lastSchedule !== signature;
     this.lastSchedule = signature;
     let paused = false;
-    for (const job of this.jobs) {
+    for (const { job, controller } of this.running.values()) {
       if (job.status !== 'downloading' || job.finalizing || job.ready) continue;
       const queue = queues.find(item => item.id === job.queueId);
       if (!this.queuePaused && queue?.open && !queue.paused) continue;
       job.status = 'queued';
       job.speed = 0;
       job.retryAt = 0;
-      this.running.get(job.id)?.controller.abort();
+      controller.abort();
       paused = true;
     }
     if (paused || transition) this.changed(paused);
@@ -554,6 +566,7 @@ class DownloadManager extends EventEmitter {
       const task = { controller, done: null, job, bandwidth: new Bandwidth() };
       task.bandwidth.setBytes(rateBytes(job.speedLimit));
       this.running.set(job.id, task);
+      this.speedClock ??= setInterval(() => this.sampleSpeeds(), 250).unref();
       runnable.set(job.queueId, runnable.get(job.queueId) - 1);
       job.status = 'downloading';
       this.changed();
@@ -568,6 +581,10 @@ class DownloadManager extends EventEmitter {
           part.received = Math.min(sizeOf(segmentFile(job, index)), part.end - part.start + 1);
         });
         this.running.delete(job.id);
+        if (!this.running.size) {
+          clearInterval(this.speedClock);
+          this.speedClock = null;
+        }
         job.speed = 0;
         job.retryAt = 0;
         job.phase = null;
@@ -705,34 +722,36 @@ class DownloadManager extends EventEmitter {
     const now = performance.now();
     if (now - (this.lastSpeedUpdate || 0) < this.settings.speedRefresh - 20) return;
     this.lastSpeedUpdate = now;
-    let changed = false;
+    const updates = [];
     for (const { job, meter } of this.running.values()) {
       if (!meter || job.status !== 'downloading' || job.phase || job.retryAt) continue;
       job.speed = meter.measure(job.received, now);
-      changed = true;
+      updates.push(this.describeJob(job));
     }
-    if (changed) this.changed(false);
+    if (updates.length) {
+      if (this.listenerCount('progress')) this.emit('progress', updates);
+      else if (this.listenerCount('change')) this.changed(false);
+    }
   }
 
   async writeBody(job, response, file, offset, length, update, signal) {
-    let count = 0;
-    const tracker = new Transform({
-      transform: (chunk, encoding, callback) => {
+    const local = this.running.get(job.id)?.bandwidth;
+    const shared = this.bandwidth;
+    const chunks = responseChunks(response.body, this.settings.idleTimeout);
+    async function* payload() {
+      let count = 0;
+      for await (const chunk of chunks) {
         count += chunk.length;
         if (length !== null && count > length) {
-          callback(new Error('The server sent more bytes than expected.'));
-          return;
+          throw new Error('The server sent more bytes than expected.');
         }
-        const local = this.running.get(job.id)?.bandwidth;
-        (local?.take(chunk.length, signal) ?? Promise.resolve()).then(() =>
-          this.bandwidth.take(chunk.length, signal, job.id)).then(() => {
-          update(chunk.length);
-          callback(null, chunk);
-        }, callback);
+        if (local?.rate) await local.take(chunk.length, signal);
+        if (shared.rate) await shared.take(chunk.length, signal, job.id);
+        update(chunk.length);
+        yield chunk;
       }
-    });
-    const source = Readable.from(responseChunks(response.body, this.settings.idleTimeout));
-    await pipeline(source, tracker, fs.createWriteStream(file, { flags: offset ? 'a' : 'w', mode: 0o600 }), { signal });
+    }
+    await pipeline(payload(), fs.createWriteStream(file, { flags: offset ? 'a' : 'w', mode: 0o600 }), { signal });
     if (length !== null && sizeOf(file) !== offset + length) {
       const error = new Error('The download ended early.');
       error.retryable = true;
@@ -835,7 +854,7 @@ class DownloadManager extends EventEmitter {
       this.save();
       await this.discardSegments(job).catch(() => {});
       await fsp.rm(job.part, { force: true }).catch(() => {});
-      this.emit('completed', { name: job.name, output });
+      this.emit('completed', { id: job.id, name: job.name, output, total: job.received });
       return;
     }
     throw new Error('Too many files have the same name.');

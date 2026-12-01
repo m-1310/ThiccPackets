@@ -16,8 +16,9 @@
     <button class="primary">Send to desktop</button>
   </form>
   <p id="status" role="status"></p>
+  <p id="youtube-help" hidden><a href="https://support.google.com/youtube/answer/56100" target="_blank" rel="noreferrer">YouTube download options</a></p>
   <div class="tools">
-    <button id="find-links" type="button">Find page links</button>
+    <button id="find-links" type="button">Find files &amp; media</button>
     <button id="recent-files" type="button">Browser downloads</button>
   </div>
   <section id="results" aria-label="Found downloads" hidden>
@@ -32,7 +33,7 @@
       <label class="check"><input id="capture" type="checkbox"> Capture matching browser downloads</label>
       <label for="types">File extensions</label><textarea id="types" rows="2"></textarea>
       <label for="excluded">Excluded sites</label><textarea id="excluded" rows="2" placeholder="example.com"></textarea>
-      <p class="helper">Capture checks direct files of 1 MiB or more. Exclusions cover subdomains.</p>
+      <p class="helper">Capture checks direct files of 64 KiB or more. Exclusions cover subdomains.</p>
       <button type="submit">Save browser settings</button>
       <button id="test-connection" type="button">Check desktop connection</button>
     </form>

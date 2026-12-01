@@ -101,7 +101,7 @@ func launch(message request) response {
 			}
 		}
 	case "capture":
-		if !validURL(message.URL) || message.Bytes < 1024*1024 || len(message.Name) > 500 || len(message.MIME) > 200 {
+		if !validURL(message.URL) || message.Bytes < 64*1024 || len(message.Name) > 500 || len(message.MIME) > 200 {
 			return response{Error: "Chrome kept this download."}
 		}
 	case "ping":

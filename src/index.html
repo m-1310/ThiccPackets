@@ -19,9 +19,7 @@
       <button type="button" data-view="history"><span data-icon="folder"></span>History</button>
     </nav>
     <div class="sidebar-bottom">
-      <button type="button" id="scheduler"><span data-icon="clock"></span>Scheduler</button>
       <button type="button" id="settings"><span data-icon="settings"></span>Settings</button>
-      <button type="button" id="integration"><span class="chrome-mark" aria-hidden="true"></span>Browser integration</button>
     </div>
   </aside>
 
@@ -69,22 +67,34 @@
     </form>
   </dialog>
 
-  <dialog id="settings-dialog" class="wide-dialog">
+  <dialog id="settings-dialog" class="wide-dialog" aria-labelledby="settings-title">
     <form id="settings-form" novalidate>
-      <div class="dialog-header"><h2>Settings</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
-      <div class="settings-tabs" aria-label="Settings sections">
-        <button type="button" data-section="general" aria-pressed="true">General</button>
-        <button type="button" data-section="transfers" aria-pressed="false">Downloads</button>
-        <button type="button" data-section="speed" aria-pressed="false">Speed</button>
-        <button type="button" data-section="network" aria-pressed="false">Network</button>
-        <button type="button" data-section="categories" aria-pressed="false">Categories</button>
-        <button type="button" data-section="schedule" aria-pressed="false">Schedule</button>
-        <button type="button" data-section="advanced" aria-pressed="false">Advanced</button>
+      <div class="dialog-header"><h2 id="settings-title">Settings</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+      <div class="settings-layout">
+      <div class="settings-tabs" role="group" aria-label="Settings sections">
+        <div class="settings-tab-group">
+          <p>Application</p>
+          <button type="button" data-section="general" aria-pressed="true">General</button>
+          <button type="button" data-section="browser" aria-pressed="false">Browser integration</button>
+          <button type="button" data-section="updates" aria-pressed="false">Updates</button>
+          <button type="button" data-section="advanced" aria-pressed="false">Advanced</button>
+        </div>
+        <div class="settings-tab-group">
+          <p>Transfers</p>
+          <button type="button" data-section="transfers" aria-pressed="false">Downloads</button>
+          <button type="button" data-section="speed" aria-pressed="false">Speed</button>
+          <button type="button" data-section="network" aria-pressed="false">Network</button>
+          <button type="button" data-section="categories" aria-pressed="false">Categories</button>
+          <button type="button" data-section="schedule" aria-pressed="false">Scheduler</button>
+        </div>
       </div>
+      <div class="settings-content">
+      <h3 id="settings-section-title">General</h3>
       <section data-pane="general">
         <div class="setting-row"><label for="default-folder">Default save location</label><div class="control-group"><input id="default-folder" readonly><button id="browse-default" class="secondary" type="button">Browse</button><button id="restore-folder" class="text-button" type="button">Default</button></div></div>
         <div class="setting-row"><label for="appearance">Appearance</label><select id="appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
         <label class="checked"><input id="notifications" type="checkbox">Notify when downloads finish</label>
+        <label class="checked"><input id="completion-dialog" type="checkbox">Show the saved-file dialog after a download</label>
         <label class="checked"><input id="confirm-cancel" type="checkbox">Confirm before discarding partial files</label>
         <label class="checked"><input id="start-login" type="checkbox">Start ThiccPackets at sign-in</label>
         <label class="checked"><input id="use-tray" type="checkbox">Minimize to system tray</label>
@@ -140,6 +150,27 @@
         <fieldset><legend>Run on</legend><div id="schedule-days" class="day-list"></div></fieldset>
         <p class="helper">Uses your local time. A window can continue past midnight. Keep ThiccPackets open to run scheduled downloads.</p>
       </section>
+      <section data-pane="browser" hidden>
+        <div class="setting-row"><label for="browser-kind">Browser</label><select id="browser-kind">
+          <option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="firefox">Mozilla Firefox</option>
+        </select></div>
+        <p id="browser-instructions">After connecting, open chrome://extensions, enable Developer mode and load the revealed folder as an unpacked extension.</p>
+        <p class="helper">The extension can start ThiccPackets to receive a file. Enable automatic capture in the extension’s Browser settings.</p>
+        <button type="button" class="primary" id="connect">Connect browser</button>
+        <p id="chrome-result" role="status" hidden></p>
+      </section>
+      <section data-pane="updates" hidden>
+        <div class="setting-row"><span>Installed version</span><strong id="installed-version"></strong></div>
+        <p class="helper">Check for a stable release on GitHub. Download a verified installer and run it when you’re ready to update.</p>
+        <div class="detail-actions">
+          <button type="button" class="primary" id="check-update">Check for updates</button>
+          <button type="button" class="secondary" id="download-update" hidden>Download installer</button>
+          <button type="button" class="secondary" id="view-release" hidden>View release</button>
+        </div>
+        <p id="update-result" role="status"></p>
+      </section>
+      </div>
+      </div>
       <p id="settings-error" class="error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="secondary close">Cancel</button><button type="submit" class="primary">Save settings</button></div>
     </form>
@@ -177,15 +208,10 @@
     <div class="dialog-actions"><button type="button" class="secondary close">Back</button><button type="button" id="confirm-link" class="primary">Confirm</button></div>
   </dialog>
 
-  <dialog id="chrome-dialog">
-    <div class="dialog-header"><h2>Browser integration</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
-    <div class="field-line"><label for="browser-kind">Browser</label><select id="browser-kind">
-      <option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="firefox">Mozilla Firefox</option>
-    </select></div>
-    <p id="browser-instructions">After connecting, open chrome://extensions, enable Developer mode and load the revealed folder as an unpacked extension.</p>
-    <p>Right-click a direct download link and select <strong>Send to ThiccPackets</strong>.</p>
-    <p id="chrome-result" role="status" hidden></p>
-    <div class="dialog-actions"><button type="button" class="secondary close">Done</button><button type="button" class="primary" id="connect">Connect browser</button></div>
+  <dialog id="finished-dialog" aria-labelledby="finished-title">
+    <div class="dialog-header"><h2 id="finished-title">Download complete</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
+    <div id="finished-files"></div>
+    <div class="dialog-actions"><button type="button" class="secondary close">Done</button></div>
   </dialog>
   <p id="notice" role="alert" hidden></p>
 </body>

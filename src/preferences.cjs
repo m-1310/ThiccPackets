@@ -16,10 +16,10 @@ const categories = [
 function defaultSettings(concurrency) {
   return {
     maxActive: concurrency, connections: 8, speedKiB: 0, retries: 2,
-    speedLimit: normalizeLimit(), speedUnit: 'KiB/s', speedRefresh: 500,
+    speedLimit: normalizeLimit(), speedUnit: 'auto-bits', speedRefresh: 500,
     retryDelay: 1500, connectTimeout: 30000, idleTimeout: 60000,
     resumeInterrupted: true, verifyIntegrity: true, duplicate: 'ask', startPaused: false,
-    notifications: true, confirmCancel: true, startOnLogin: false, tray: false, appearance: 'dark', autoOpen: false,
+    notifications: true, completionDialog: true, confirmCancel: true, startOnLogin: false, tray: false, appearance: 'dark', autoOpen: false,
     hostLimits: '', sortFolders: false, categories: categories.map(category => ({ ...category })), queues: [],
     schedule: { enabled: false, start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6] }
   };
@@ -98,7 +98,7 @@ function normalizeSettings(input, defaults = defaultSettings(3)) {
   const speed = legacyChanged
     ? normalizeLimit({ enabled: settings.speedKiB > 0, value: settings.speedKiB, unit: 'KiB/s' })
     : normalizeLimit(settings.speedLimit);
-  if (!units.includes(settings.speedUnit) || !['ask', 'skip', 'allow'].includes(settings.duplicate) ||
+  if (!(settings.speedUnit === 'auto-bits' || units.includes(settings.speedUnit)) || !['ask', 'skip', 'allow'].includes(settings.duplicate) ||
       !['dark', 'light', 'system'].includes(settings.appearance)) throw new Error('Choose valid download and appearance options.');
   return {
     maxActive: integer(settings.maxActive, 'Simultaneous downloads', 1, 12),
@@ -112,6 +112,7 @@ function normalizeSettings(input, defaults = defaultSettings(3)) {
     resumeInterrupted: Boolean(settings.resumeInterrupted), verifyIntegrity: Boolean(settings.verifyIntegrity),
     duplicate: settings.duplicate, startPaused: Boolean(settings.startPaused),
     notifications: Boolean(settings.notifications), confirmCancel: Boolean(settings.confirmCancel),
+    completionDialog: Boolean(settings.completionDialog),
     startOnLogin: Boolean(settings.startOnLogin), tray: Boolean(settings.tray), appearance: settings.appearance,
     autoOpen: Boolean(settings.autoOpen),
     retries: integer(settings.retries, 'Automatic retries', 0, 10),

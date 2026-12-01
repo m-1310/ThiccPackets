@@ -7,6 +7,7 @@ const { DownloadManager } = require('./downloads.cjs');
 const { defaultSettings } = require('./preferences.cjs');
 const { connectChrome } = require('./chrome.cjs');
 const { requestPath, acceptBrowserRequest } = require('./browser-bridge.cjs');
+const { checkUpdate } = require('./updates.cjs');
 
 app.setName('ThiccPackets');
 app.enableSandbox();
@@ -18,6 +19,9 @@ let tray;
 let closing = false;
 let shutdownComplete = false;
 const pending = [];
+const pendingFinished = [];
+let rendererReady = false;
+let updateOffer;
 const renderer = path.join(__dirname, 'index.html');
 const bridgeFlag = '--thiccpackets-url=';
 const icon = path.join(__dirname, 'icon.png');
@@ -114,6 +118,7 @@ function acceptCommand({ link, mailbox }) {
 }
 
 function createWindow() {
+  rendererReady = false;
   window = new BrowserWindow({
     width: 1170,
     height: 750,
@@ -175,7 +180,16 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
     });
     applyDesktopSettings(downloads.settings);
     downloads.on('change', state => window?.webContents.send('downloads:change', state));
-    downloads.on('completed', ({ name, output }) => {
+    downloads.on('progress', updates => window?.webContents.send('downloads:progress', updates));
+    downloads.on('completed', ({ id, name, output, total }) => {
+      if (downloads.settings.completionDialog) {
+        const file = { id, name, output, total };
+        if (window && rendererReady) window.webContents.send('downloads:finished', file);
+        else {
+          if (pendingFinished.length === 30) pendingFinished.shift();
+          pendingFinished.push(file);
+        }
+      }
       if (downloads.settings.notifications && Notification.isSupported()) {
         const notification = new Notification({ title: 'Download complete', body: name });
         notification.on('click', bringForward);
@@ -188,7 +202,11 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
       }
     });
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
-    handle('downloads:list', () => downloads.list());
+    handle('downloads:list', () => {
+      rendererReady = true;
+      for (const file of pendingFinished.splice(0)) window.webContents.send('downloads:finished', file);
+      return downloads.list();
+    });
     handle('downloads:add', (url, options) => downloads.add(url, options));
     handle('downloads:batch', (urls, options) => downloads.addBatch(urls, options));
     handle('downloads:settings', (settings, directory) => {
@@ -271,9 +289,24 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
       return 'Settings saved.';
     });
     handle('chrome:connect', connectChrome);
+    handle('updates:check', async () => {
+      updateOffer = null;
+      try { updateOffer = await checkUpdate(app.getVersion(), process.platform, process.arch); }
+      catch (error) {
+        if (['TypeError', 'TimeoutError'].includes(error.name)) throw new Error('Could not reach GitHub. Check your connection.');
+        throw error;
+      }
+      return updateOffer;
+    });
+    handle('updates:version', () => app.getVersion());
+    handle('updates:open', () => updateOffer?.release && shell.openExternal(updateOffer.release));
+    handle('updates:download', () => {
+      if (!updateOffer?.asset) throw new Error('No verified installer is available for this platform.');
+      const { name, url, sha256 } = updateOffer.asset;
+      return downloads.add(url, { hint: name, expectedSha256: sha256, later: false });
+    });
     createWindow();
     for (const input of pending.splice(0)) acceptCommand(input);
-    downloads.pump();
   }).catch(error => {
     dialog.showErrorBox('ThiccPackets could not start', error.message);
     app.exit(1);

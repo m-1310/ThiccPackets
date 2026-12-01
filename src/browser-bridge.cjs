@@ -63,7 +63,7 @@ async function acceptBrowserRequest(input, manager, reveal) {
     if (request.type === 'ping') {
       reply = { ok: true };
     } else if (request.type === 'capture') {
-      if (!Number.isSafeInteger(request.bytes) || request.bytes < 1024 * 1024) throw new Error('Chrome kept this download.');
+      if (!Number.isSafeInteger(request.bytes) || request.bytes < 64 * 1024) throw new Error('The browser kept this download.');
       await inspectDownload(manager, request, Math.min(5500, remaining - 50));
       if (Date.now() >= deadline) return;
       if (!manager.add(request.url, { hint: request.name, later: false })) throw new Error('The download already exists in ThiccPackets.');

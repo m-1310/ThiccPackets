@@ -3,7 +3,7 @@
 const browserAPI = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
 
 const HOST = 'app.thiccpackets.desktop';
-const defaults = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov mp3 flac wav dmg', excluded: '' };
+const defaults = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov m4v mp3 m4a flac wav dmg', excluded: '' };
 const checking = new Set();
 const attempted = new Set();
 
@@ -19,6 +19,10 @@ function directLink(input) {
   if (url.href.length > 8000 || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Use an HTTP or HTTPS link without embedded credentials.');
   }
+  if (excluded(url.hostname, ['googlevideo.com', 'youtu.be']) ||
+      (excluded(url.hostname, ['youtube.com']) && /^\/(?:watch|shorts|live|embed)(?:\/|$)/.test(url.pathname))) {
+    throw new Error('Use YouTube’s download options for this video.');
+  }
   url.hash = '';
   return url;
 }
@@ -28,7 +32,7 @@ async function sendNative(message) {
   try {
     reply = await browserAPI.runtime.sendNativeMessage(HOST, message);
   } catch {
-    throw new Error('Open ThiccPackets and choose Browser integration to connect this browser.');
+    throw new Error('Open ThiccPackets and go to Settings → Browser integration to connect this browser.');
   }
   if (!reply?.ok) throw new Error(reply?.error || 'The desktop app did not accept the request.');
   return reply;
@@ -77,7 +81,7 @@ async function reportLink(urls, later = false) {
 }
 
 browserAPI.contextMenus.onClicked.addListener(info => {
-  const link = info.linkUrl || info.srcUrl;
+  const link = info.mediaType ? info.srcUrl || info.linkUrl : info.linkUrl || info.srcUrl;
   if (info.menuItemId === 'send-link' && link) reportLink([link]).catch(console.error);
 });
 
@@ -105,7 +109,7 @@ function excluded(host, domains) {
 
 function captureCandidate(item, settings) {
   if (!item || item.state !== 'in_progress' || item.paused || item.incognito || item.byExtensionId ||
-      item.danger !== 'safe' || !Number.isSafeInteger(item.totalBytes) || item.totalBytes < 1024 * 1024) return null;
+      item.danger !== 'safe' || !Number.isSafeInteger(item.totalBytes) || item.totalBytes < 64 * 1024) return null;
   try {
     const url = directLink(item.finalUrl || item.url);
     const initial = directLink(item.url);
@@ -150,7 +154,7 @@ async function automaticCapture(id) {
 
 function onCreated(item) { automaticCapture(item.id).catch(console.error); }
 function onChanged(change) {
-  if (change.totalBytes || change.filename || change.danger) automaticCapture(change.id).catch(console.error);
+  if (change.totalBytes || change.filename || change.danger || change.finalUrl) automaticCapture(change.id).catch(console.error);
 }
 function listenForDownloads() {
   if (!browserAPI.downloads) return;

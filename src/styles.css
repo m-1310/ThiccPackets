@@ -49,9 +49,6 @@ svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width:
 .sidebar button[aria-current] { background: #303133; font-weight: 620; }
 .sidebar-bottom { margin-top: auto; display: grid; gap: 7px; }
 .sidebar-bottom button { color: var(--label); }
-#integration { border-color: #4c4f4c; color: var(--text); }
-.chrome-mark { width: 17px; height: 17px; margin-inline: 1px; flex: none; border-radius: 50%; position: relative; background: conic-gradient(#df6057 0 32%, #f0cb58 32% 65%, #65b874 65% 100%); }
-.chrome-mark::after { content: ""; position: absolute; inset: 4px; background: #5998cf; border: 1px solid #d9e6f6; border-radius: 50%; }
 main { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 26px 29px 19px; }
 h1 { margin: 0; font-size: clamp(27px, 3.1vw, 36px); font-weight: 720; line-height: 1.15; letter-spacing: -1px; }
@@ -113,9 +110,6 @@ textarea { width: 100%; resize: vertical; }
 .field-line { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
 .field-line label { margin: 0; min-width: 72px; }
 .field-line input { min-width: 0; }
-.settings-tabs { display: flex; gap: 7px; border-bottom: 1px solid var(--line); margin-bottom: 9px; }
-.settings-tabs { flex-wrap: wrap; gap: 3px; }
-.settings-tabs button { padding-inline: 9px; }
 button, input, select, textarea { transition: background-color .12s, border-color .12s; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 #add-hash-field { margin-top: 9px; }
@@ -128,11 +122,26 @@ html[data-theme="light"] :is(dialog, .secondary, .file-icon, .empty-icon, .sideb
   background: var(--surface); color: var(--text); border-color: var(--line);
 }
 html[data-theme="light"] :is(input, select, textarea) { background: #fff; color: var(--text); border-color: #a8b297; }
-html[data-theme="light"] :is(.icon-button, #integration, .dialog-header button) { color: var(--text); }
+html[data-theme="light"] :is(.icon-button, .dialog-header button) { color: var(--text); }
 html[data-theme="light"] button:not(.primary):hover:not(:disabled) { background: #dce9c9; }
 html[data-theme="light"] :is(#notice, #count) { background: var(--surface); }
-.settings-tabs button { padding-inline: 13px; }
-.settings-tabs button[aria-pressed="true"] { border-bottom: 2px solid var(--accent); color: var(--accent); }
+#settings-dialog { width: min(800px, calc(100vw - 30px)); }
+.settings-layout { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 20px; height: min(430px, calc(100vh - 178px)); }
+.settings-tabs { border-right: 1px solid var(--line); padding: 4px 12px 4px 0; overflow: auto; }
+.settings-tab-group + .settings-tab-group { margin-top: 14px; }
+.settings-tab-group p { margin: 0 0 4px; padding: 0 9px; color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+.settings-tabs button { display: block; width: 100%; padding: 7px 9px; min-height: 34px; text-align: left; }
+.settings-tabs button[aria-pressed="true"] { background: var(--surface); box-shadow: inset 2px 0 var(--accent); color: var(--text); font-weight: 650; }
+.settings-content { min-width: 0; overflow: auto; padding: 5px 6px 5px 2px; }
+.settings-content h3 { margin: 0 0 8px; font-size: 17px; }
+#chrome-result, .finished-file { overflow-wrap: anywhere; }
+#finished-files { max-height: min(320px, 55vh); overflow: auto; }
+.finished-file + .finished-file { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+.finished-file p { margin: 7px 0 0; }
+@media (max-height: 580px) {
+  .settings-tab-group + .settings-tab-group { margin-top: 7px; }
+  .settings-tabs button { min-height: 29px; padding-block: 5px; }
+}
 .setting-row { display: grid; grid-template-columns: minmax(150px, 40%) minmax(0, 1fr); align-items: center; gap: 11px; min-height: 51px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .setting-row label { margin: 0; color: var(--text); }
 .setting-row input[type="number"] { width: 90px; }

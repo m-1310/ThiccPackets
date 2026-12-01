@@ -17,6 +17,12 @@ contextBridge.exposeInMainWorld('thiccpackets', {
   defaultDirectory: () => ipcRenderer.invoke('downloads:default-directory'),
   settingsUtility: action => ipcRenderer.invoke('settings:utility', action),
   onNotice: listener => ipcRenderer.on('downloads:notice', (event, message) => listener(message)),
+  onProgress: listener => ipcRenderer.on('downloads:progress', (event, updates) => listener(updates)),
+  onFinished: listener => ipcRenderer.on('downloads:finished', (event, file) => listener(file)),
+  version: () => ipcRenderer.invoke('updates:version'),
+  checkUpdate: () => ipcRenderer.invoke('updates:check'),
+  openRelease: () => ipcRenderer.invoke('updates:open'),
+  downloadUpdate: () => ipcRenderer.invoke('updates:download'),
   onChange: listener => {
     const receive = (event, state) => listener(state);
     ipcRenderer.on('downloads:change', receive);

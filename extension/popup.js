@@ -6,7 +6,7 @@ const $ = selector => document.querySelector(selector);
 const form = $('#send-form');
 const field = $('#url');
 const status = $('#status');
-const settings = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov mp3 flac wav dmg', excluded: '' };
+const settings = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov m4v mp3 m4a flac wav dmg', excluded: '' };
 let listing = [];
 const choices = new Set();
 
@@ -68,7 +68,7 @@ function renderResults() {
       updateSelection();
     });
     const name = document.createElement('span');
-    name.textContent = item.name || item.href;
+    name.textContent = (item.media ? 'Media · ' : '') + (item.name || item.href);
     name.title = item.href;
     label.append(checkbox, name);
     return label;
@@ -87,35 +87,47 @@ function showResults(results) {
 function collectLinks() {
   const results = [];
   const found = new Set();
-  const nodes = document.querySelectorAll('a[href], video[src], audio[src], video source[src], audio source[src]');
+  const nodes = document.querySelectorAll('video, audio, video source[src], audio source[src], a[href]');
   for (const node of nodes) {
     const raw = node.href || node.currentSrc || node.src;
+    if (!raw) continue;
     try {
       const url = new URL(raw, location.href);
       if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > 8000) continue;
+      if (/(^|\.)googlevideo\.com$/i.test(url.hostname) || /\.(?:m3u8|mpd)(?:$|\/)/i.test(url.pathname)) continue;
       url.hash = '';
       if (found.has(url.href)) continue;
-      found.add(url.href);
       const leaf = url.pathname.split('/').filter(Boolean).at(-1);
+      const media = node.nodeName !== 'A' || /\.(?:mp[34]|m4[av]|webm|mov|mkv|wav|flac|ogg|opus)$/i.test(leaf);
+      const label = node.textContent.trim();
+      if (!media && !node.hasAttribute('download') && !/\bdownload\b/i.test(label) &&
+          (!/\.[a-z\d]{1,9}$/i.test(leaf) || /\.(?:html?|php|aspx?|jsp)$/i.test(leaf))) continue;
+      found.add(url.href);
       results.push({
         href: url.href,
-        name: (node.getAttribute('download') || node.textContent.trim() || leaf || url.hostname).slice(0, 160),
-        direct: node.hasAttribute('download') || node.nodeName !== 'A' || Boolean(leaf?.match(/\.[a-z\d]+$/i)) &&
-          !/\.(?:htm|html|php|aspx)$/i.test(leaf)
+        name: (node.getAttribute('download') || label || leaf || url.hostname).slice(0, 160),
+        media
       });
-      if (results.length >= 500) break;
+      if (results.length >= 200) break;
     } catch {}
   }
-  return [...results.filter(item => item.direct), ...results.filter(item => !item.direct)].slice(0, 200);
+  return results;
 }
 
 $('#find-links').addEventListener('click', async () => {
   try {
     const [tab] = await browserAPI.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) throw new Error('Open a webpage first.');
+    $('#youtube-help').hidden = true;
+    const site = tab.url && new URL(tab.url);
+    if (site && /^(?:.+\.)?(?:youtube\.com|youtu\.be)$/i.test(site.hostname)) {
+      showResults([]);
+      $('#youtube-help').hidden = false;
+      return show({ ok: true, message: 'Use YouTube’s download options for this video.' });
+    }
     const [scan] = await browserAPI.scripting.executeScript({ target: { tabId: tab.id }, func: collectLinks });
     showResults(scan.result || []);
-    show({ ok: true, message: 'Select links from this page. Direct files appear first.' });
+    show({ ok: true, message: listing.length ? 'Select direct files or media to send.' : 'No direct files or media found on this page.' });
   } catch {
     show({ ok: false, message: 'Open this popup from a webpage to find links.' });
   }
