@@ -18,15 +18,10 @@ ThiccPackets is a desktop download manager for Windows and macOS. Keep large tra
 
 ## Install
 
-- **Windows x64:** Run the NSIS installer. Uninstall from Windows Settings.
-- **macOS 13 or later:** Open the DMG and drag ThiccPackets into Applications. Use `arm64` for Apple Silicon and `x64` for Intel. Signed release builds use Developer ID and notarization.
-- **Download links:** Check [GitHub Releases](https://github.com/m-1310/ThiccPackets/releases) for signed releases. To test a development package, use an artifact from a successful [Actions run](https://github.com/m-1310/ThiccPackets/actions). Development artifacts use development signing and may show an operating-system trust warning.
+1. Choose the Windows x64 installer or the macOS 13+ disk image for your processor. [Desktop installation guide](docs/installation.md)
+2. Open ThiccPackets and connect Chrome, Edge, or Firefox in **Settings → Browser integration**. [Extension installation guide](docs/browser-extensions.md)
 
 By default the app uses the account’s OS Downloads folder, including a redirected Windows Downloads folder. Change it in **Settings → General**. Use **Default** to restore the OS location. Category folder routing is optional.
-
-### Browser extensions
-
-Open **Settings → Browser integration**, choose Chrome, Edge or Firefox and connect the native host. Load the revealed folder using your browser’s developer tools. Right-click a downloadable link or use **Find files & media** in the popup. The popup can test the native connection and configure opt-in capture. Installation and browser verification are documented in the [extension guide](docs/browser-extensions.md).
 
 ## Speed and settings
 
