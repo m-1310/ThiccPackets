@@ -53,6 +53,7 @@ async function acceptBrowserRequest(input, manager, reveal) {
   try { folder = await validateFolder(input); } catch { return; }
   if (!folder) return;
   let reply;
+  let presentation;
   try {
     const source = path.join(folder, 'request.json');
     const info = await fs.lstat(source);
@@ -66,13 +67,15 @@ async function acceptBrowserRequest(input, manager, reveal) {
       if (!Number.isSafeInteger(request.bytes) || request.bytes < 64 * 1024) throw new Error('The browser kept this download.');
       await inspectDownload(manager, request, Math.min(5500, remaining - 50));
       if (Date.now() >= deadline) return;
-      if (!manager.add(request.url, { hint: request.name, later: false })) throw new Error('The download already exists in ThiccPackets.');
+      const id = manager.add(request.url, { hint: request.name, later: false });
+      if (!id) throw new Error('The download already exists in ThiccPackets.');
       reply = { ok: true, count: 1 };
+      presentation = [id, true];
     } else if (request.type === 'queue') {
       const ids = manager.addBatch(request.urls, { later: request.later === true });
       if (!ids.length) throw new Error('All submitted links already exist in ThiccPackets.');
       reply = { ok: true, count: ids.length };
-      reveal();
+      presentation = [request.later ? null : ids[0]];
     } else {
       throw new Error('This Chrome request is unsupported.');
     }
@@ -83,6 +86,7 @@ async function acceptBrowserRequest(input, manager, reveal) {
   try {
     await fs.writeFile(staged, JSON.stringify(reply), { mode: 0o600, flag: 'wx' });
     await fs.rename(staged, path.join(folder, 'reply.json'));
+    if (presentation) reveal(...presentation);
   } catch {}
 }
 

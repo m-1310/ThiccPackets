@@ -6,7 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, randomInt } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
 
@@ -36,16 +36,30 @@ async function smoke() {
   const profile = path.join(root, 'profile');
   await fs.mkdir(profile);
   const payload = Buffer.from('ThiccPackets desktop smoke test\n');
+  const capturePayload = Buffer.alloc(96 * 1024, 71);
   const sha256 = createHash('sha256').update(payload).digest('hex');
   const server = http.createServer((request, response) => {
+    if (request.url === '/browser.bin') {
+      if (request.headers.range === 'bytes=0-0') {
+        response.writeHead(206, { 'Content-Length': 1, 'Content-Type': 'application/octet-stream',
+          'Content-Range': 'bytes 0-0/' + capturePayload.length });
+        response.end(capturePayload.subarray(0, 1));
+        return;
+      }
+      response.writeHead(200, { 'Content-Length': capturePayload.length, 'Content-Type': 'application/octet-stream' });
+      response.flushHeaders();
+      setTimeout(() => response.end(capturePayload), 750);
+      return;
+    }
     response.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
-    response.end(payload);
+    setTimeout(() => response.end(payload), 750);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const child = spawn(executable, ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--disable-gpu'], { stdio: 'ignore' });
   const exited = once(child, 'exit');
   let ws;
+  let mailbox;
   try {
     ws = new WebSocket((await target(profile)).webSocketDebuggerUrl);
     await once(ws, 'open');
@@ -83,6 +97,9 @@ async function smoke() {
     await evaluate('window.thiccpackets.configure({notifications:false},' + JSON.stringify(directory) + ')');
     const url = 'http://127.0.0.1:' + server.address().port + '/test.bin?token=private-smoke-marker';
     const id = await evaluate('window.thiccpackets.add(' + JSON.stringify(url) + ',' + JSON.stringify({ expectedSha256: sha256 }) + ')');
+    await poll(() => evaluate('document.querySelector("#details-dialog").open && document.querySelector("#detail-progress") !== null'),
+      'the download progress window');
+    await evaluate('document.querySelector("#details-dialog .close").click()');
     const complete = await poll(async () => {
       const state = await evaluate('window.thiccpackets.list()');
       const job = state.jobs.find(job => job.id === id);
@@ -94,6 +111,25 @@ async function smoke() {
     await poll(() => evaluate('document.querySelector("#finished-dialog").open && document.querySelector("#finished-files").textContent.includes("test.bin")'),
       'the saved-file dialog');
     await evaluate('document.querySelector("#finished-dialog .close").click()');
+    mailbox = path.join(os.tmpdir(), 'thiccpackets-bridge-' + randomInt(100000000, 999999999));
+    await fs.mkdir(mailbox);
+    await fs.writeFile(path.join(mailbox, 'request.json'), JSON.stringify({
+      deadline: Date.now() + 12500,
+      request: { type: 'capture', url: 'http://127.0.0.1:' + server.address().port + '/browser.bin',
+        name: 'browser.bin', mime: 'application/octet-stream', bytes: capturePayload.length }
+    }), { flag: 'wx', mode: 0o600 });
+    const relay = spawn(executable, ['--user-data-dir=' + profile,
+      '--thiccpackets-request=' + Buffer.from(mailbox).toString('base64url')], { stdio: 'ignore' });
+    const relayExited = once(relay, 'exit');
+    await poll(() => evaluate('document.querySelector("#details-dialog").open && document.querySelector("#detail-name").textContent === "browser.bin"'),
+      'the browser capture progress window');
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(mailbox, 'reply.json'), 'utf8')), { ok: true, count: 1 });
+    await evaluate('document.querySelector("#details-dialog .close").click()');
+    await poll(() => evaluate('document.querySelector("#finished-dialog").open && document.querySelector("#finished-files").textContent.includes("browser.bin")'),
+      'the browser capture completion window');
+    await evaluate('document.querySelector("#finished-dialog .close").click()');
+    assert.deepEqual(await fs.readFile(path.join(directory, 'browser.bin')), capturePayload);
+    await relayExited;
     assert(await evaluate(`document.querySelector("#settings").click();
       [...document.querySelectorAll(".settings-tabs button")].every(tab => {
         tab.click();
@@ -116,6 +152,7 @@ async function smoke() {
     server.closeAllConnections();
     server.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (mailbox) await fs.rm(mailbox, { recursive: true, force: true });
   }
 }
 

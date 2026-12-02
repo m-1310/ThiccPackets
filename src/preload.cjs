@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('thiccpackets', {
   onNotice: listener => ipcRenderer.on('downloads:notice', (event, message) => listener(message)),
   onProgress: listener => ipcRenderer.on('downloads:progress', (event, updates) => listener(updates)),
   onFinished: listener => ipcRenderer.on('downloads:finished', (event, file) => listener(file)),
+  onShowTransfer: listener => ipcRenderer.on('downloads:show-transfer', (event, id) => listener(id)),
   version: () => ipcRenderer.invoke('updates:version'),
   checkUpdate: () => ipcRenderer.invoke('updates:check'),
   openRelease: () => ipcRenderer.invoke('updates:open'),

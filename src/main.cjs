@@ -20,6 +20,7 @@ let closing = false;
 let shutdownComplete = false;
 const pending = [];
 const pendingFinished = [];
+let pendingTransfer;
 let rendererReady = false;
 let updateOffer;
 const renderer = path.join(__dirname, 'index.html');
@@ -91,6 +92,19 @@ function bringForward() {
   window.focus();
 }
 
+function showTransfer(id) {
+  if (!id || !downloads.settings.transferDialog ||
+      !downloads.jobs.some(job => job.id === id && job.status !== 'paused')) return;
+  if (window && rendererReady) window.webContents.send('downloads:show-transfer', id);
+  else pendingTransfer = id;
+}
+
+function revealBrowserTransfer(id, automatic = false) {
+  if (automatic && !downloads.settings.transferDialog) return;
+  bringForward();
+  showTransfer(id);
+}
+
 function acceptLink(link) {
   if (!link) return;
   if (!downloads) {
@@ -98,7 +112,7 @@ function acceptLink(link) {
     return;
   }
   try {
-    downloads.add(link);
+    showTransfer(downloads.add(link));
   } catch (error) {
     dialog.showErrorBox('Could not queue download', error.message);
   }
@@ -110,7 +124,7 @@ function acceptCommand({ link, mailbox }) {
     return;
   }
   if (mailbox) {
-    acceptBrowserRequest(mailbox, downloads, bringForward).catch(() => {});
+    acceptBrowserRequest(mailbox, downloads, revealBrowserTransfer).catch(() => {});
   } else {
     acceptLink(link);
     bringForward();
@@ -204,11 +218,21 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     handle('downloads:list', () => {
       rendererReady = true;
+      if (pendingTransfer) showTransfer(pendingTransfer);
+      pendingTransfer = null;
       for (const file of pendingFinished.splice(0)) window.webContents.send('downloads:finished', file);
       return downloads.list();
     });
-    handle('downloads:add', (url, options) => downloads.add(url, options));
-    handle('downloads:batch', (urls, options) => downloads.addBatch(urls, options));
+    handle('downloads:add', (url, options) => {
+      const id = downloads.add(url, options);
+      showTransfer(id);
+      return id;
+    });
+    handle('downloads:batch', (urls, options) => {
+      const ids = downloads.addBatch(urls, options);
+      showTransfer(ids[0]);
+      return ids;
+    });
     handle('downloads:settings', (settings, directory) => {
       downloads.configure(settings, directory);
       applyDesktopSettings(downloads.settings);
@@ -243,6 +267,8 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
       }
       if (action === 'cancel' && downloads.settings.confirmCancel &&
           !await confirm('Cancel download', 'Cancel this transfer?', 'Temporary download fragments will be removed.', 'Cancel transfer')) return;
+      if (action === 'restart' && !await confirm('Restart download', 'Discard the saved bytes and restart this transfer?',
+        'The download will start from zero.', 'Restart from beginning')) return;
       return downloads.action(id, action, value);
     });
     handle('downloads:directory', async (draft = false, current) => {

@@ -39,6 +39,7 @@ let state = { jobs: [], directory: '', queues: [] };
 let view = 'all';
 let noticeTimer;
 let detailsId;
+let pendingTransfer;
 let categorySignature;
 let queueSignature;
 let queueDrafts;
@@ -111,7 +112,8 @@ function updateRow(row, job) {
   progressText.textContent = job.total !== null ? percent + '%' : bytes(job.received);
   progress.title = job.total === null ? bytes(job.received) : bytes(job.received) + ' of ' + bytes(job.total);
   transferred.textContent = job.total === null ? '' : progress.title;
-  const statusText = job.status === 'downloading' ? (phases[job.phase] || (job.retryAt ? 'Retrying' : job.speed ? rates.formatRate(job.speed, state.settings?.speedUnit) : 'Downloading')) : labels[job.status];
+  const statusText = job.status === 'downloading' ? (phases[job.phase] || (job.retryAt ? 'Retrying' : job.speed ? rates.formatRate(job.speed, state.settings?.speedUnit) : 'Downloading'))
+    : job.status === 'failed' && job.resumeBlocked ? 'Resume blocked' : labels[job.status];
   status.firstChild.textContent = statusText;
   status.lastChild.textContent = job.status === 'downloading' && !job.phase && job.speed && job.total
     ? timeRemaining((job.total - job.received) / job.speed) + ' left'
@@ -218,6 +220,7 @@ function render(next = state) {
   });
   for (const row of rows.values()) row.remove();
   if (detailsDialog.open) refreshDetails();
+  presentTransfer();
 }
 
 function renderProgress(updates) {
@@ -394,7 +397,8 @@ const numericSettings = { '#max-active': 'maxActive', '#connections': 'connectio
 const timeSettings = { '#retry-delay': 'retryDelay', '#connect-timeout': 'connectTimeout', '#idle-timeout': 'idleTimeout' };
 const toggleSettings = { '#notifications': 'notifications', '#confirm-cancel': 'confirmCancel', '#start-login': 'startOnLogin',
   '#use-tray': 'tray', '#start-paused': 'startPaused', '#resume-interrupted': 'resumeInterrupted',
-  '#verify-integrity': 'verifyIntegrity', '#auto-open': 'autoOpen', '#completion-dialog': 'completionDialog' };
+  '#verify-integrity': 'verifyIntegrity', '#auto-open': 'autoOpen',
+  '#transfer-dialog': 'transferDialog', '#completion-dialog': 'completionDialog' };
 const unitOptions = rates.units.map(unit => ({ id: unit, label: unit }));
 for (const selector of ['#limit-unit', '#detail-limit-unit']) options($(selector), null, unitOptions);
 options($('#display-unit'), { id: 'auto-bits', label: 'Automatic (Kbps / Mbps)' }, unitOptions);
@@ -618,6 +622,19 @@ function openDetails(id) {
   detailsDialog.showModal();
 }
 
+function presentTransfer() {
+  if (!pendingTransfer) return;
+  const job = state.jobs.find(item => item.id === pendingTransfer);
+  if (!job) return;
+  if (!['queued', 'downloading'].includes(job.status) || (detailsDialog.open && detailsId === job.id)) {
+    pendingTransfer = null;
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  pendingTransfer = null;
+  openDetails(job.id);
+}
+
 function refreshDetails() {
   const job = state.jobs.find(item => item.id === detailsId);
   if (!job) {
@@ -628,7 +645,17 @@ function refreshDetails() {
   $('#detail-folder').textContent = job.output || job.directory || '';
   const transferred = bytes(job.received) + (job.total === null ? '' : ' of ' + bytes(job.total));
   const connections = job.segmentCount ? ' · ' + job.segmentCount + (job.segmentCount === 1 ? ' segment' : ' segments') : '';
-  $('#detail-status').textContent = (phases[job.phase] || labels[job.status] || 'Downloading') + ' · ' + transferred + connections;
+  const status = job.status === 'failed' && job.resumeBlocked ? 'Resume blocked' : phases[job.phase] || labels[job.status] || 'Downloading';
+  const rate = job.status === 'downloading' && job.speed > 0 && !job.phase ? ' · ' + rates.formatRate(job.speed, state.settings?.speedUnit) : '';
+  $('#detail-status').textContent = status + ' · ' + transferred + rate + connections;
+  const progress = $('#detail-progress');
+  if (job.total > 0) {
+    progress.max = job.total;
+    progress.value = job.received;
+  } else {
+    progress.removeAttribute('value');
+  }
+  progress.hidden = !job.total && job.status !== 'downloading';
   $('#detail-verified').hidden = !job.verifiedSha256;
   $('#detail-verified').textContent = job.verifiedSha256 ? 'Computed SHA-256: ' + job.verifiedSha256 : '';
   const segments = $('#detail-parts');
@@ -645,6 +672,11 @@ function refreshDetails() {
   });
   const finished = ['completed', 'cancelled'].includes(job.status);
   const replace = ['queued', 'paused', 'failed', 'completed'].includes(job.status);
+  $('[data-detail="pause"]').hidden = !['queued', 'downloading'].includes(job.status) || job.phase === 'verifying';
+  const resume = $('[data-detail="resume"]');
+  resume.hidden = !['paused', 'failed'].includes(job.status) || !job.url;
+  resume.textContent = job.status === 'failed' ? 'Retry resume' : 'Resume';
+  $('[data-detail="restart"]').hidden = !job.resumeBlocked || !['paused', 'failed'].includes(job.status) || !job.url;
   $('[data-detail="remove"]').hidden = !finished;
   $('[data-detail="cancel"]').hidden = finished;
   $('[data-detail="priority"]').hidden = !['queued', 'paused'].includes(job.status);
@@ -790,7 +822,11 @@ function addFinished({ id, name, output, total }) {
 }
 
 for (const dialog of document.querySelectorAll('dialog')) {
-  dialog.addEventListener('close', dialog === finishedDialog ? () => finishedFiles.replaceChildren() : presentFinished);
+  dialog.addEventListener('close', () => {
+    if (dialog === finishedDialog) finishedFiles.replaceChildren();
+    else presentFinished();
+    presentTransfer();
+  });
 }
 
 $('#check-update').addEventListener('click', async event => {
@@ -823,5 +859,9 @@ api.version().then(version => { $('#installed-version').textContent = version; }
 api.onChange(render);
 api.onProgress(renderProgress);
 api.onFinished(addFinished);
+api.onShowTransfer(id => {
+  pendingTransfer = id;
+  presentTransfer();
+});
 api.onNotice(message => toast(message, true));
 api.list().then(render, notify);

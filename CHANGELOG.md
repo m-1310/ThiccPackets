@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Kept saved bytes when a download can no longer safely resume. Restarting from zero now requires confirmation.
+- Opened the download progress window for new desktop and browser transfers. This can be turned off in General settings.
+
 ## 0.4.1
 
 - Added the desktop app icon to the browser toolbar, extensions page, and popup.

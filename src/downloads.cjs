@@ -126,6 +126,11 @@ function receivedBytes(job) {
 
 class UnsupportedRange extends Error {}
 
+function blockedResume(job, reason) {
+  job.resumeBlocked = true;
+  return new Error(reason + ' The partial file was kept.');
+}
+
 function ensureDirectory(directory, verifyWrites = false) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('Choose a valid save location.');
   try {
@@ -260,13 +265,13 @@ class DownloadManager extends EventEmitter {
 
   describeJob(job) {
     const { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
-      addedAt, url, priority, segmentCount, queueId, phase, speedLimit, expectedSha256, verifiedSha256 } = job;
+      addedAt, url, priority, segmentCount, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked } = job;
     const parts = this.running.get(id)?.progress;
     const segments = job.segments?.map((part, index) => ({
       length: part.end - part.start + 1, received: parts?.[index] ?? part.received ?? 0
     }));
     return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
-      addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256 };
+      addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked };
   }
 
   changed(persist = true) {
@@ -371,6 +376,13 @@ class DownloadManager extends EventEmitter {
       if (!job.url) throw new Error('Check a replacement link first.');
       job.status = 'queued';
       job.error = null;
+    } else if (action === 'restart' && job.resumeBlocked && ['paused', 'failed'].includes(job.status)) {
+      if (!job.url) throw new Error('Check a replacement link first.');
+      if (task) throw new Error('Wait for the current transfer attempt to finish.');
+      this.removePartsSync(job);
+      Object.assign(job, { status: 'queued', received: 0, total: null, error: null,
+        validator: null, resource: null, metadata: null, ready: false, resumeBlocked: false,
+        requireVerifiedRange: false, singleConnection: false, segmentCount: null, verifiedSha256: null, resumeIntegrity: null });
     } else if (action === 'cancel' && ['queued', 'downloading', 'paused', 'failed'].includes(job.status)) {
       job.status = 'cancelled';
       job.speed = 0;
@@ -486,6 +498,7 @@ class DownloadManager extends EventEmitter {
     job.validator = check.proposed.etag;
     job.metadata = check.proposed;
     job.requireVerifiedRange = check.mode === 'resume';
+    job.resumeBlocked = false;
     job.error = null;
     job.status = 'paused';
     this.changed();
@@ -621,7 +634,7 @@ class DownloadManager extends EventEmitter {
     const headers = { 'Accept-Encoding': 'identity' };
     if (offset || end !== null) {
       headers.Range = 'bytes=' + offset + '-' + (end ?? '');
-      headers['If-Range'] = job.validator;
+      if (job.validator) headers['If-Range'] = job.validator;
     }
     return openResponse(this.fetcher, job.url, { headers, signal, redirect: 'follow' }, this.settings.connectTimeout);
   }
@@ -634,42 +647,55 @@ class DownloadManager extends EventEmitter {
         return await this.split(job, signal);
       } catch (error) {
         if (!(error instanceof UnsupportedRange)) throw error;
-        if (job.requireVerifiedRange) throw new Error('The replacement server no longer verifies the saved segments. The partial file was kept.');
         signal.throwIfAborted();
+        if (job.requireVerifiedRange || receivedBytes(job)) {
+          throw blockedResume(job, 'The server no longer verifies the saved segments.');
+        }
         await this.discardSegments(job);
         job.singleConnection = true;
         job.validator = null;
       }
     }
-    let offset = job.validator ? sizeOf(job.part) : 0;
-    if (job.total !== null && offset >= job.total) offset = 0;
-    let response = await this.open(job, offset, signal);
+    const offset = sizeOf(job.part);
+    const expected = job.expectedSha256 || job.resumeIntegrity || (this.settings.verifyIntegrity ? job.metadata?.sha256 : null);
+    if (offset && offset === job.total) {
+      signal.throwIfAborted();
+      job.received = offset;
+      job.ready = true;
+      return this.finalize(job);
+    }
+    if (job.total !== null && offset > job.total) throw blockedResume(job, 'The saved file is larger than expected.');
+    if (offset && (!job.resource || (!job.validator && !expected))) {
+      throw blockedResume(job, 'The server supplied no file validator or checksum for a safe resume.');
+    }
+    const response = await this.open(job, offset, signal);
     let total = offset ? resumeLength(response, offset) : null;
     let completedBody = false;
     try {
-      if (offset && job.requireVerifiedRange && (!total || total !== job.total || !sameResource(job, response) ||
-          validator(response.headers) !== job.validator)) {
-        throw new Error('The replacement server no longer verifies the saved bytes. The partial file was kept.');
-      }
-      if (offset && (total === null || (job.total !== null && total !== job.total) || !sameResource(job, response) ||
-          validator(response.headers) !== job.validator) && response.status !== 200) {
-        await response.body?.cancel();
-        response = await this.open(job, 0, signal);
-      }
-      if (response.status === 200) {
-        offset = 0;
+      if (offset) {
+        if (![200, 206, 416].includes(response.status)) throw httpError(response);
+        if (!total || (job.total !== null && total !== job.total) || !sameResource(job, response) ||
+            (job.validator && validator(response.headers) !== job.validator)) {
+          throw blockedResume(job, 'The server did not confirm a matching range for the saved bytes.');
+        }
+      } else if (response.status === 200) {
         total = identityEncoding(response) ? headerLength(response.headers.get('content-length')) : null;
-      } else if (response.status !== 206 || !offset || resumeLength(response, offset) === null ||
-                 !sameResource(job, response) || validator(response.headers) !== job.validator) {
+      } else {
         throw httpError(response);
+      }
+      const name = filename(new URL(response.url || job.url), response.headers.get('content-disposition') ?? '');
+      const metadata = describeResource(response, name, total, response.status === 206);
+      if (offset && expected && metadata.sha256 && expected !== metadata.sha256) {
+        throw blockedResume(job, 'The server reported a different file checksum.');
       }
       signal.throwIfAborted();
       if (!offset) await fsp.writeFile(job.part, '', { mode: 0o600 });
-      job.name = filename(new URL(response.url || job.url), response.headers.get('content-disposition') ?? '');
+      if (offset && !job.validator) job.resumeIntegrity = expected;
+      job.resumeBlocked = false;
+      job.name = name;
       if (job.automaticCategory) job.category = matchCategory(job.name, this.settings.categories);
       job.directory = this.folderFor(job);
       job.resource = response.url;
-      const metadata = describeResource(response, job.name, total, response.status === 206);
       if (offset && !metadata.sha256) metadata.sha256 = job.metadata?.sha256 || null;
       job.metadata = metadata;
       job.validator = identityEncoding(response) ? validator(response.headers) : null;
@@ -784,7 +810,7 @@ class DownloadManager extends EventEmitter {
           const response = await this.open(job, start, combined, part.end);
           try {
             if (response.status === 429) throw new UnsupportedRange('The server limits concurrent requests.');
-            if (response.status >= 500) throw httpError(response);
+            if (response.status >= 400 && response.status !== 416) throw httpError(response);
             const range = contentRange(response);
             if (!range || range.start !== start || range.end !== part.end || range.total !== job.total ||
                 !sameResource(job, response) || strongETag(response.headers) !== job.validator) {
@@ -823,12 +849,12 @@ class DownloadManager extends EventEmitter {
     const ext = path.extname(job.name);
     const stem = path.basename(job.name, ext);
     job.finalizing = true;
-    const expected = job.expectedSha256 || (this.settings.verifyIntegrity ? job.metadata?.sha256 : null);
+    const expected = job.expectedSha256 || job.resumeIntegrity || (this.settings.verifyIntegrity ? job.metadata?.sha256 : null);
     if (expected) {
       job.phase = 'verifying';
       this.changed(false);
       job.verifiedSha256 = await fileHash(job.part);
-      if (job.verifiedSha256 !== expected) throw new Error('SHA-256 did not match. The partial file was kept.');
+      if (job.verifiedSha256 !== expected) throw blockedResume(job, 'SHA-256 did not match.');
     }
     await fsp.mkdir(job.directory, { recursive: true });
     for (let attempt = 0; attempt < 10000; attempt++) {

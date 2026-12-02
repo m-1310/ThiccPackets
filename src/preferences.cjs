@@ -19,7 +19,8 @@ function defaultSettings(concurrency) {
     speedLimit: normalizeLimit(), speedUnit: 'auto-bits', speedRefresh: 500,
     retryDelay: 1500, connectTimeout: 30000, idleTimeout: 60000,
     resumeInterrupted: true, verifyIntegrity: true, duplicate: 'ask', startPaused: false,
-    notifications: true, completionDialog: true, confirmCancel: true, startOnLogin: false, tray: false, appearance: 'dark', autoOpen: false,
+    notifications: true, transferDialog: true, completionDialog: true, confirmCancel: true,
+    startOnLogin: false, tray: false, appearance: 'dark', autoOpen: false,
     hostLimits: '', sortFolders: false, categories: categories.map(category => ({ ...category })), queues: [],
     schedule: { enabled: false, start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6] }
   };
@@ -112,7 +113,7 @@ function normalizeSettings(input, defaults = defaultSettings(3)) {
     resumeInterrupted: Boolean(settings.resumeInterrupted), verifyIntegrity: Boolean(settings.verifyIntegrity),
     duplicate: settings.duplicate, startPaused: Boolean(settings.startPaused),
     notifications: Boolean(settings.notifications), confirmCancel: Boolean(settings.confirmCancel),
-    completionDialog: Boolean(settings.completionDialog),
+    transferDialog: Boolean(settings.transferDialog), completionDialog: Boolean(settings.completionDialog),
     startOnLogin: Boolean(settings.startOnLogin), tray: Boolean(settings.tray), appearance: settings.appearance,
     autoOpen: Boolean(settings.autoOpen),
     retries: integer(settings.retries, 'Automatic retries', 0, 10),

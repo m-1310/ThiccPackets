@@ -1,6 +1,6 @@
-# ThiccPackets 0.4.1
+# ThiccPackets 0.4.2
 
-The browser extension now uses the ThiccPackets desktop icon in the toolbar, extension list, and popup. Automatic capture handles downloads whose file details arrive after the first check. The default capture list covers more installers and documents.
+A resume attempt now preserves saved bytes when the server cannot verify a matching range. The progress window opens for new transfers, including browser capture, and has Pause and Resume controls. Use General settings to keep new downloads in the background.
 
 Windows x64 and macOS Apple Silicon and Intel packages are distributed separately. Chrome, Edge and Firefox extension ZIPs are included for developer installation. Firefox temporary installations expire when Firefox restarts.
 

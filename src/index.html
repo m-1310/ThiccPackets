@@ -94,6 +94,7 @@
         <div class="setting-row"><label for="default-folder">Default save location</label><div class="control-group"><input id="default-folder" readonly><button id="browse-default" class="secondary" type="button">Browse</button><button id="restore-folder" class="text-button" type="button">Default</button></div></div>
         <div class="setting-row"><label for="appearance">Appearance</label><select id="appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
         <label class="checked"><input id="notifications" type="checkbox">Notify when downloads finish</label>
+        <label class="checked"><input id="transfer-dialog" type="checkbox">Open the progress window when a download starts</label>
         <label class="checked"><input id="completion-dialog" type="checkbox">Show the saved-file dialog after a download</label>
         <label class="checked"><input id="confirm-cancel" type="checkbox">Confirm before discarding partial files</label>
         <label class="checked"><input id="start-login" type="checkbox">Start ThiccPackets at sign-in</label>
@@ -179,6 +180,7 @@
   <dialog id="details-dialog" class="wide-dialog">
     <div class="dialog-header"><h2 id="detail-name">Download details</h2><button type="button" class="icon-button close" aria-label="Close"><span data-icon="close"></span></button></div>
     <p id="detail-status" role="status"></p>
+    <progress id="detail-progress" aria-label="Download progress"></progress>
     <div id="detail-parts" class="segments" aria-label="Segment progress"></div>
     <div class="field-line"><label for="detail-category">Category</label><select id="detail-category"></select></div>
     <div class="field-line" id="detail-queue-field" hidden><label for="detail-queue">Queue</label><select id="detail-queue"></select></div>
@@ -191,6 +193,9 @@
     <p id="detail-verified" class="helper" hidden></p>
     <p id="detail-error" class="error" role="alert" hidden></p>
     <div class="detail-actions">
+      <button type="button" class="secondary" data-detail="pause">Pause</button>
+      <button type="button" class="primary" data-detail="resume">Resume</button>
+      <button type="button" class="secondary" data-detail="restart" hidden>Restart from beginning</button>
       <button type="button" class="secondary" data-detail="copy">Copy URL</button>
       <button type="button" class="secondary" data-detail="url">Check replacement URL</button>
       <button type="button" class="secondary" data-detail="open">Open file</button>

@@ -92,7 +92,7 @@ test('resume survives relaunch, validates ranges and avoids overwriting files', 
   assert.equal(await fs.readFile(path.join(setup.directory, 'test file.bin'), 'utf8'), 'existing file');
 });
 
-test('a changed resource safely replaces partial bytes after the server ignores a range', async t => {
+test('a server that ignores a resume range preserves bytes until an explicit restart', async t => {
   const first = Buffer.alloc(360000, 65);
   const second = Buffer.alloc(330000, 66);
   let attempts = 0;
@@ -102,11 +102,60 @@ test('a changed resource safely replaces partial bytes after the server ignores 
   });
   const engine = setup.manager();
   const id = engine.add(setup.base + '/changed');
-  await until(() => engine.jobs[0].received >= 32768);
+  const job = engine.jobs[0];
+  await until(async () => (await fs.stat(job.part).catch(() => ({ size: 0 }))).size >= 32768);
   await engine.action(id, 'pause');
+  await until(() => !engine.running.has(id));
+  const saved = await fs.readFile(job.part);
   await engine.action(id, 'resume');
-  await until(() => engine.jobs[0].status === 'completed');
-  assert.deepEqual(await fs.readFile(engine.jobs[0].output), second);
+  await until(() => job.status === 'failed' && !engine.running.has(id));
+  assert.equal(job.resumeBlocked, true);
+  assert.match(job.error, /matching range/);
+  assert.deepEqual(await fs.readFile(job.part), saved);
+  await engine.action(id, 'restart');
+  await until(() => job.status === 'completed');
+  assert.deepEqual(await fs.readFile(job.output), second);
+});
+
+test('resume without server validators needs an expected checksum and never truncates partial bytes', async t => {
+  const body = Buffer.alloc(410000, 151);
+  const requests = [];
+  const setup = await fixture(t, (request, response) => {
+    requests.push(request.headers);
+    const offset = Number(/^bytes=(\d+)-$/.exec(request.headers.range || '')?.[1] || 0);
+    response.writeHead(offset ? 206 : 200, {
+      'Content-Length': body.length - offset,
+      ...(offset ? { 'Content-Range': 'bytes ' + offset + '-' + (body.length - 1) + '/' + body.length } : {})
+    });
+    let cursor = offset;
+    const timer = setInterval(() => {
+      const end = Math.min(cursor + 16384, body.length);
+      response.write(body.subarray(cursor, end));
+      cursor = end;
+      if (cursor === body.length) response.end();
+    }, 15);
+    response.once('close', () => clearInterval(timer));
+  });
+  const engine = setup.manager();
+  const id = engine.add(setup.base + '/video');
+  const job = engine.jobs[0];
+  await until(async () => (await fs.stat(job.part).catch(() => ({ size: 0 }))).size >= 32768);
+  await engine.action(id, 'pause');
+  await until(() => !engine.running.has(id));
+  const saved = await fs.readFile(job.part);
+  await engine.action(id, 'resume');
+  await until(() => job.status === 'failed' && !engine.running.has(id));
+  assert.equal(job.resumeBlocked, true);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(await fs.readFile(job.part), saved);
+  const checksum = createHash('sha256').update(body).digest('hex');
+  await engine.action(id, 'checksum', checksum);
+  await engine.action(id, 'resume');
+  await until(() => job.status === 'completed');
+  assert.equal(requests[1].range, 'bytes=' + saved.length + '-');
+  assert.equal(requests[1]['if-range'], undefined);
+  assert.equal(job.verifiedSha256, checksum);
+  assert.deepEqual(await fs.readFile(job.output), body);
 });
 
 test('the queue honours its concurrency cap and cancels a queued item without starting it', async t => {
