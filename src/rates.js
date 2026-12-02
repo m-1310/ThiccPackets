@@ -19,9 +19,9 @@ const rates = (() => {
     return limit?.enabled ? Math.round(limit.value * factors[limit.unit]) : 0;
   }
 
-  function formatRate(speed, unit = 'auto-bits') {
+  function formatRate(speed, unit = 'MB/s') {
     const selected = unit === 'auto-bits' ? (speed >= factors.Mbps ? 'Mbps' : 'Kbps')
-      : Object.hasOwn(factors, unit) ? unit : 'Kbps';
+      : Object.hasOwn(factors, unit) ? unit : 'MB/s';
     return (speed / factors[selected]).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + selected;
   }
 

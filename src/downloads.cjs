@@ -126,9 +126,19 @@ function receivedBytes(job) {
 
 class UnsupportedRange extends Error {}
 
-function blockedResume(job, reason) {
+function blockedResume(job, reason, issue = 'verification') {
   job.resumeBlocked = true;
+  job.resumeIssue = issue;
   return new Error(reason + ' The partial file was kept.');
+}
+
+function resumeSupport(job, verifyIntegrity) {
+  if (['completed', 'cancelled'].includes(job.status) || !job.metadata) return null;
+  if (job.resumeIssue === 'website-range' || job.metadata.rangeSupport === 'unsupported') return 'unsupported';
+  if (!job.validator && !job.expectedSha256 && !job.resumeIntegrity && !(verifyIntegrity && job.metadata.sha256)) return 'unverifiable';
+  if (job.resumeBlocked) return 'blocked';
+  if (job.metadata.resumable || job.metadata.rangeSupport === 'verified') return 'verified';
+  return job.metadata.rangeSupport === 'advertised' ? 'advertised' : 'unknown';
 }
 
 function ensureDirectory(directory, verifyWrites = false) {
@@ -271,7 +281,8 @@ class DownloadManager extends EventEmitter {
       length: part.end - part.start + 1, received: parts?.[index] ?? part.received ?? 0
     }));
     return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
-      addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked };
+      addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked,
+      resumeSupport: resumeSupport(job, this.settings.verifyIntegrity) };
   }
 
   changed(persist = true) {
@@ -381,7 +392,7 @@ class DownloadManager extends EventEmitter {
       if (task) throw new Error('Wait for the current transfer attempt to finish.');
       this.removePartsSync(job);
       Object.assign(job, { status: 'queued', received: 0, total: null, error: null,
-        validator: null, resource: null, metadata: null, ready: false, resumeBlocked: false,
+        validator: null, resource: null, metadata: null, ready: false, resumeBlocked: false, resumeIssue: null,
         requireVerifiedRange: false, singleConnection: false, segmentCount: null, verifiedSha256: null, resumeIntegrity: null });
     } else if (action === 'cancel' && ['queued', 'downloading', 'paused', 'failed'].includes(job.status)) {
       job.status = 'cancelled';
@@ -499,6 +510,7 @@ class DownloadManager extends EventEmitter {
     job.metadata = check.proposed;
     job.requireVerifiedRange = check.mode === 'resume';
     job.resumeBlocked = false;
+    job.resumeIssue = null;
     job.error = null;
     job.status = 'paused';
     this.changed();
@@ -674,6 +686,9 @@ class DownloadManager extends EventEmitter {
     try {
       if (offset) {
         if (![200, 206, 416].includes(response.status)) throw httpError(response);
+        if (response.status !== 206) {
+          throw blockedResume(job, 'The website declined the resume request.', 'website-range');
+        }
         if (!total || (job.total !== null && total !== job.total) || !sameResource(job, response) ||
             (job.validator && validator(response.headers) !== job.validator)) {
           throw blockedResume(job, 'The server did not confirm a matching range for the saved bytes.');
@@ -692,6 +707,7 @@ class DownloadManager extends EventEmitter {
       if (!offset) await fsp.writeFile(job.part, '', { mode: 0o600 });
       if (offset && !job.validator) job.resumeIntegrity = expected;
       job.resumeBlocked = false;
+      job.resumeIssue = null;
       job.name = name;
       if (job.automaticCategory) job.category = matchCategory(job.name, this.settings.categories);
       job.directory = this.folderFor(job);
@@ -816,6 +832,7 @@ class DownloadManager extends EventEmitter {
                 !sameResource(job, response) || strongETag(response.headers) !== job.validator) {
               throw new UnsupportedRange('The server did not provide matching byte ranges.');
             }
+            if (job.metadata) job.metadata.rangeSupport = 'verified';
             await this.writeBody(job, response, segmentFile(job, index), progress[index], part.end - start + 1,
               bytes => { progress[index] += bytes; update(bytes); }, combined);
           } finally {

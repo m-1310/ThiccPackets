@@ -46,6 +46,14 @@ let queueDrafts;
 let editingQueue;
 let replacement;
 const phases = { assembling: 'Joining segments', verifying: 'Verifying SHA-256' };
+const resumeLabels = {
+  unsupported: 'Resume unavailable from this website.',
+  unverifiable: 'Resume unavailable. This website supplied no file validator or expected checksum.',
+  blocked: 'Resume unavailable for the saved bytes.',
+  verified: 'Resume supported by this website.',
+  advertised: 'This website advertises resume support.',
+  unknown: 'Website resume support has not been verified.'
+};
 const darkMode = matchMedia('(prefers-color-scheme: dark)');
 
 function drawIcon(element, name) {
@@ -120,7 +128,10 @@ function updateRow(row, job) {
     : job.retryAt ? 'In ' + timeRemaining(Math.max(0, job.retryAt - Date.now()) / 1000)
       : job.status === 'queued' && (state.queuePaused || queue?.paused) ? 'Queue paused'
         : job.status === 'queued' && queue?.open === false ? 'Outside schedule' : '';
-  status.title = job.error || statusText;
+  status.title = [job.error || statusText, resumeLabels[job.resumeSupport]].filter(Boolean).join(' ');
+  if (['unsupported', 'unverifiable'].includes(job.resumeSupport)) {
+    status.lastChild.textContent = [status.lastChild.textContent, 'Resume unavailable'].filter(Boolean).join(' · ');
+  }
   const signature = job.status + ':' + job.phase + ':' + job.name;
   if (actions.dataset.signature === signature) return;
   const focusedAction = actions.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -656,6 +667,9 @@ function refreshDetails() {
     progress.removeAttribute('value');
   }
   progress.hidden = !job.total && job.status !== 'downloading';
+  const support = $('#detail-resume-support');
+  support.textContent = resumeLabels[job.resumeSupport] || '';
+  support.hidden = !support.textContent;
   $('#detail-verified').hidden = !job.verifiedSha256;
   $('#detail-verified').textContent = job.verifiedSha256 ? 'Computed SHA-256: ' + job.verifiedSha256 : '';
   const segments = $('#detail-parts');

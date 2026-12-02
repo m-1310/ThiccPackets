@@ -90,7 +90,7 @@ async function smoke() {
     const standard = await evaluate('window.thiccpackets.defaultDirectory()');
     const initial = await evaluate('window.thiccpackets.list()');
     assert.equal(initial.directory, standard);
-    assert.equal(initial.settings.speedUnit, 'auto-bits');
+    assert.equal(initial.settings.speedUnit, 'MB/s');
     assert(path.isAbsolute(standard));
     if (process.platform === 'darwin') assert.equal(standard, path.join(os.homedir(), 'Downloads'));
     const directory = path.join(root, 'files');
@@ -123,6 +123,8 @@ async function smoke() {
     const relayExited = once(relay, 'exit');
     await poll(() => evaluate('document.querySelector("#details-dialog").open && document.querySelector("#detail-name").textContent === "browser.bin"'),
       'the browser capture progress window');
+    await poll(() => evaluate('document.querySelector("#detail-resume-support").textContent.includes("Resume unavailable")'),
+      'the website resume availability message');
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(mailbox, 'reply.json'), 'utf8')), { ok: true, count: 1 });
     await evaluate('document.querySelector("#details-dialog .close").click()');
     await poll(() => evaluate('document.querySelector("#finished-dialog").open && document.querySelector("#finished-files").textContent.includes("browser.bin")'),

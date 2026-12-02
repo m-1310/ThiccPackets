@@ -4,6 +4,7 @@
 
 - Kept saved bytes when a download can no longer safely resume. Restarting from zero now requires confirmation.
 - Opened the download progress window for new desktop and browser transfers. This can be turned off in General settings.
+- Made MB/s the default display unit and added website resume status to the transfer list and progress window.
 
 ## 0.4.1
 

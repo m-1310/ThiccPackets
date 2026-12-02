@@ -29,8 +29,11 @@ async function fileHash(file, signal) {
 function describeResource(response, name, total, resumable = false) {
   const etag = response.headers.get('etag');
   const encoding = response.headers.get('content-encoding');
+  const ranges = (response.headers.get('accept-ranges') || '').toLowerCase().split(',').map(value => value.trim());
   return {
     name, total, resumable, identity: !encoding || encoding.toLowerCase() === 'identity',
+    rangeSupport: resumable ? 'verified' : ranges.includes('bytes') ? 'advertised'
+      : ranges.includes('none') ? 'unsupported' : 'unknown',
     mime: response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() || null,
     disposition: response.headers.get('content-disposition')?.slice(0, 1024) || null,
     etag: /^"[^"]*"$/.test(etag ?? '') ? etag : null,

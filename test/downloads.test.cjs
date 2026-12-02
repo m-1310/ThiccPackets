@@ -110,7 +110,8 @@ test('a server that ignores a resume range preserves bytes until an explicit res
   await engine.action(id, 'resume');
   await until(() => job.status === 'failed' && !engine.running.has(id));
   assert.equal(job.resumeBlocked, true);
-  assert.match(job.error, /matching range/);
+  assert.match(job.error, /website declined/);
+  assert.equal(engine.describeJob(job).resumeSupport, 'unsupported');
   assert.deepEqual(await fs.readFile(job.part), saved);
   await engine.action(id, 'restart');
   await until(() => job.status === 'completed');
@@ -143,6 +144,7 @@ test('resume without server validators needs an expected checksum and never trun
   await engine.action(id, 'pause');
   await until(() => !engine.running.has(id));
   const saved = await fs.readFile(job.part);
+  assert.equal(engine.describeJob(job).resumeSupport, 'unverifiable');
   await engine.action(id, 'resume');
   await until(() => job.status === 'failed' && !engine.running.has(id));
   assert.equal(job.resumeBlocked, true);
@@ -185,8 +187,9 @@ test('rejects unusable schemes and sanitizes names consistently across platforms
 });
 
 test('automatic display switches from kilobits to megabits and keeps manual units', () => {
-  assert.equal(formatRate(125), '1 Kbps');
-  assert.equal(formatRate(125000), '1 Mbps');
+  assert.equal(formatRate(1500000), '1.5 MB/s');
+  assert.equal(formatRate(125, 'auto-bits'), '1 Kbps');
+  assert.equal(formatRate(125000, 'auto-bits'), '1 Mbps');
   assert.equal(formatRate(1024, 'KiB/s'), '1 KiB/s');
 });
 

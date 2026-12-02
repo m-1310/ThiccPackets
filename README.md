@@ -10,7 +10,7 @@ ThiccPackets is a desktop download manager for Windows and macOS. Keep large tra
 
 - Segmented downloads, pause and resume, retries with backoff, and category folders.
 - Search, history, numbered batches such as `file[001-010].zip`, and named queues with independent schedules.
-- Live speed limits for the whole app and individual transfers. New installs display Kbps or Mbps automatically. Byte units are available in Settings.
+- Live speed limits for the whole app and individual transfers. New installs display MB/s. Other byte and bit units are available in Settings.
 - Replacement-link review with metadata, byte-range validation, and preservation of unverified partial downloads.
 - Optional SHA-256 verification, transfer notifications, and settings backups.
 - Browser handoff with automatic desktop launch, direct-media discovery, and optional capture with browser fallback.

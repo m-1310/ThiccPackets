@@ -16,7 +16,7 @@ const categories = [
 function defaultSettings(concurrency) {
   return {
     maxActive: concurrency, connections: 8, speedKiB: 0, retries: 2,
-    speedLimit: normalizeLimit(), speedUnit: 'auto-bits', speedRefresh: 500,
+    speedLimit: normalizeLimit(), speedUnit: 'MB/s', speedRefresh: 500,
     retryDelay: 1500, connectTimeout: 30000, idleTimeout: 60000,
     resumeInterrupted: true, verifyIntegrity: true, duplicate: 'ask', startPaused: false,
     notifications: true, transferDialog: true, completionDialog: true, confirmCancel: true,
