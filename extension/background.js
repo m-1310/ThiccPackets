@@ -1,10 +1,12 @@
 'use strict';
 
+if (typeof importScripts === 'function') importScripts('capture-settings.js');
 const browserAPI = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
 
 const HOST = 'app.thiccpackets.desktop';
-const defaults = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov m4v mp3 m4a flac wav dmg', excluded: '' };
+const defaults = globalThis.thiccPacketsCaptureDefaults;
 const checking = new Set();
+const changedDuringCheck = new Set();
 const attempted = new Set();
 
 browserAPI.runtime.onInstalled.addListener(() => {
@@ -125,7 +127,11 @@ function captureCandidate(item, settings) {
 }
 
 async function automaticCapture(id) {
-  if (!browserAPI.downloads || checking.has(id) || attempted.has(id)) return;
+  if (!browserAPI.downloads || attempted.has(id)) return;
+  if (checking.has(id)) {
+    changedDuringCheck.add(id);
+    return;
+  }
   checking.add(id);
   let paused = false;
   try {
@@ -149,6 +155,7 @@ async function automaticCapture(id) {
   } finally {
     if (paused) await browserAPI.downloads.resume(id).catch(() => {});
     checking.delete(id);
+    if (changedDuringCheck.delete(id) && !attempted.has(id)) await automaticCapture(id);
   }
 }
 

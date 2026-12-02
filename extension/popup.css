@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 body { width: 370px; margin: 0; padding: 16px; background: #151617; color: #f1f2ef; font: 14px system-ui, sans-serif; }
-h1 { margin: 0 0 16px; font-size: 20px; }
+h1 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 20px; }
 form { display: grid; gap: 8px; }
 label { color: #d5d8d0; }
 input, button, textarea { min-height: 36px; padding: 7px 8px; border-radius: 6px; font: inherit; }

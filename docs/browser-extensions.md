@@ -34,7 +34,9 @@ If the connection fails, return to **Settings → Browser integration**, reconne
 
 ## Automatic capture and video links
 
-Automatic capture is opt-in. Grant browser downloads access, set allowed extensions and optionally exclude domains. Capture considers safe downloads of at least 64 KiB, including links redirected to a direct file. If the desktop can’t check the file or queue it, the extension asks the browser to resume the original transfer. Extremely fast downloads may finish in the browser before capture.
+To turn on automatic capture, open the extension popup, expand **Browser settings**, check **Capture matching browser downloads**, and select **Save browser settings**. Approve downloads access when the browser asks. The default list includes common installers, archives, documents, and media. You can edit the list or exclude domains.
+
+Capture considers safe downloads of at least 64 KiB, including links redirected to a direct file. If the desktop can’t check the file or queue it, the extension asks the browser to resume the original transfer. Extremely fast downloads may finish in the browser before capture.
 
 **Find files & media** searches the active page for file links, download buttons backed by links, and direct audio and video sources. Downloads triggered by scripts can enter automatic capture when Chrome reports their file metadata. Blob URLs, adaptive stream manifests, and protected media stay in the browser.
 

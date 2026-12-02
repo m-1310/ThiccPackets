@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Added the desktop app icon to the browser toolbar, extensions page, and popup.
+- Retried automatic capture when a browser download receives its file information during an active check, and added more installer and document types to the default list.
+
 ## 0.4.0
 
 - Reduced transfer refresh overhead by sending progress for active rows only. Stopped background clocks when their corresponding features are inactive.

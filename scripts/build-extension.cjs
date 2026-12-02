@@ -11,11 +11,12 @@ const browserNames = { chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' };
 
 function extensionFiles(browser) {
   const entries = Object.fromEntries(readdirSync(extension).map(file => [file, readFileSync(path.join(extension, file))]));
+  entries['icon.png'] = readFileSync(path.join(root, 'src', 'icon.png'));
   const manifest = JSON.parse(entries['manifest.json']);
   manifest.version = version;
   if (browser === 'firefox') {
     delete manifest.key;
-    manifest.background = { scripts: ['background.js'] };
+    manifest.background = { scripts: ['capture-settings.js', 'background.js'] };
     manifest.browser_specific_settings = {
       gecko: { id: 'thiccpackets@thiccpackets.app', strict_min_version: '140.0',
         data_collection_permissions: { required: ['none'] } }

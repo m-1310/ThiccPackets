@@ -6,7 +6,7 @@ const $ = selector => document.querySelector(selector);
 const form = $('#send-form');
 const field = $('#url');
 const status = $('#status');
-const settings = { capture: false, types: 'zip 7z rar gz xz iso pdf csv mp4 mkv webm mov m4v mp3 m4a flac wav dmg', excluded: '' };
+const settings = { ...globalThis.thiccPacketsCaptureDefaults };
 let listing = [];
 const choices = new Set();
 
