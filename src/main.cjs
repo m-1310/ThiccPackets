@@ -195,7 +195,7 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
     applyDesktopSettings(downloads.settings);
     downloads.on('change', state => window?.webContents.send('downloads:change', state));
     downloads.on('progress', updates => window?.webContents.send('downloads:progress', updates));
-    downloads.on('completed', ({ id, name, output, total }) => {
+    downloads.on('completed', ({ id, name, output, total, browser }) => {
       if (downloads.settings.completionDialog) {
         const file = { id, name, output, total };
         if (window && rendererReady) window.webContents.send('downloads:finished', file);
@@ -209,7 +209,7 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
         notification.on('click', bringForward);
         notification.show();
       }
-      if (downloads.settings.autoOpen && /\.(?:png|jpe?g|webp|gif|mp4|webm|mp3|wav|flac)$/i.test(output)) {
+      if (!browser && downloads.settings.autoOpen && /\.(?:png|jpe?g|webp|gif|mp4|webm|mp3|wav|flac)$/i.test(output)) {
         shell.openPath(output).then(message => {
           if (message) window?.webContents.send('downloads:notice', 'The completed file could not be opened.');
         }).catch(() => window?.webContents.send('downloads:notice', 'The completed file could not be opened.'));

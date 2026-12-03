@@ -60,6 +60,7 @@ async function smoke() {
   const exited = once(child, 'exit');
   let ws;
   let mailbox;
+  let driveMailbox;
   try {
     ws = new WebSocket((await target(profile)).webSocketDebuggerUrl);
     await once(ws, 'open');
@@ -132,6 +133,33 @@ async function smoke() {
     await evaluate('document.querySelector("#finished-dialog .close").click()');
     assert.deepEqual(await fs.readFile(path.join(directory, 'browser.bin')), capturePayload);
     await relayExited;
+    driveMailbox = path.join(os.tmpdir(), 'thiccpackets-bridge-' + randomInt(1e11, 1e12));
+    await fs.mkdir(driveMailbox);
+    await fs.writeFile(path.join(driveMailbox, 'request.json'), JSON.stringify({
+      deadline: Date.now() + 12500,
+      request: { type: 'drive', id: 'd'.repeat(64), url: 'https://drive.usercontent.google.com',
+        name: 'drive-smoke.zip', bytes: capturePayload.length }
+    }), { flag: 'wx', mode: 0o600 });
+    const driveRelay = spawn(executable, ['--user-data-dir=' + profile,
+      '--thiccpackets-request=' + Buffer.from(driveMailbox).toString('base64url')], { stdio: 'ignore' });
+    const driveRelayExited = once(driveRelay, 'exit');
+    await poll(() => evaluate('document.querySelector("#details-dialog").open && !document.querySelector("#detail-browser").hidden'),
+      'the Drive progress window');
+    const driveFile = path.join(root, 'drive-smoke.zip');
+    await fs.writeFile(driveFile, capturePayload);
+    await fs.writeFile(path.join(driveMailbox, 'next.json'), JSON.stringify({
+      sequence: 1, update: { type: 'progress', state: 'complete', canResume: false,
+        received: capturePayload.length, bytes: capturePayload.length, file: driveFile }
+    }));
+    await fs.rename(path.join(driveMailbox, 'next.json'), path.join(driveMailbox, 'status.json'));
+    await evaluate('document.querySelector("#details-dialog .close").click()');
+    await poll(() => evaluate('document.querySelector("#finished-dialog").open && document.querySelector("#finished-files").textContent.includes("drive-smoke.zip")'),
+      'the Drive completion window');
+    await evaluate('document.querySelector("#finished-dialog .close").click()');
+    const driveJob = await evaluate('window.thiccpackets.list().then(state => state.jobs.find(job => job.browser))');
+    assert.equal(driveJob.status, 'completed');
+    assert.equal(driveJob.output, driveFile);
+    await driveRelayExited;
     assert(await evaluate(`document.querySelector("#settings").click();
       [...document.querySelectorAll(".settings-tabs button")].every(tab => {
         tab.click();
@@ -155,6 +183,7 @@ async function smoke() {
     server.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     if (mailbox) await fs.rm(mailbox, { recursive: true, force: true });
+    if (driveMailbox) await fs.rm(driveMailbox, { recursive: true, force: true });
   }
 }
 

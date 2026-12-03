@@ -169,6 +169,7 @@ class DownloadManager extends EventEmitter {
     this.pausedQueues = new Set();
     this.jobs = [];
     this.running = new Map();
+    this.browserDownloads = new Map();
     this.replacements = new Map();
     this.stopping = false;
     fs.mkdirSync(path.dirname(database), { recursive: true });
@@ -218,6 +219,13 @@ class DownloadManager extends EventEmitter {
       }
       if (job.status === 'cancelled') {
         this.removePartsSync(job);
+        continue;
+      }
+      if (job.browserId) {
+        if (['downloading', 'paused'].includes(job.status)) {
+          job.status = 'paused';
+          job.error = 'Open the original download in the browser to reconnect.';
+        }
         continue;
       }
       if (job.finalizing && job.output && fileExists(job.part) && fileExists(job.output)) {
@@ -282,7 +290,9 @@ class DownloadManager extends EventEmitter {
     }));
     return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
       addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked,
-      resumeSupport: resumeSupport(job, this.settings.verifyIntegrity) };
+      browser: Boolean(job.browserId), browserConnected: this.browserDownloads.has(id), browserCanResume: Boolean(job.browserCanResume),
+      resumeSupport: job.browserId ? job.browserResumeUnsupported ? 'unsupported' : null
+        : resumeSupport(job, this.settings.verifyIntegrity) };
   }
 
   changed(persist = true) {
@@ -337,7 +347,7 @@ class DownloadManager extends EventEmitter {
   }
 
   addBatch(input, { category, later = this.settings.startPaused, hint, queue = 'main',
-    duplicate = this.settings.duplicate, expectedSha256 } = {}) {
+    duplicate = this.settings.duplicate, expectedSha256 } = {}, browser) {
     if (!Array.isArray(input) || input.length === 0 || input.length > 200) throw new Error('Add 1 to 200 download links.');
     const urls = [...new Map(input.map(link => {
       const url = downloadURL(link);
@@ -365,6 +375,10 @@ class DownloadManager extends EventEmitter {
         validator: null, resource: null, finalizing: false, addedAt: Date.now(), priority: 0, queueId: queue,
         expectedSha256: hash, speedLimit: normalizeLimit()
       };
+      if (browser) {
+        Object.assign(job, { browserId: browser.key, status: 'downloading', total: browser.total, url: null });
+        this.browserDownloads.set(id, browser);
+      }
       job.directory = this.folderFor(job);
       jobs.push(job);
     }
@@ -374,9 +388,88 @@ class DownloadManager extends EventEmitter {
     return jobs.map(job => job.id);
   }
 
+  attachBrowserDownload(input, browser) {
+    const existing = this.jobs.find(job => job.browserId === input.id);
+    if (!existing) {
+      return this.addBatch([input.url], { hint: input.name, duplicate: 'allow' }, browser)[0];
+    }
+    if (['completed', 'cancelled'].includes(existing.status)) return null;
+    const previous = this.browserDownloads.get(existing.id);
+    this.browserDownloads.set(existing.id, browser);
+    previous?.close();
+    this.changed(false);
+    return existing.id;
+  }
+
+  updateBrowserDownload(id, update) {
+    const browser = this.browserDownloads.get(id);
+    const job = this.jobs.find(item => item.id === id);
+    if (!job || !browser) return true;
+    const { state, received, canResume, paused, file, bytes } = update;
+    if (!['in_progress', 'complete', 'interrupted', 'cancelled'].includes(state) ||
+        !Number.isSafeInteger(received) || received < 0 || typeof canResume !== 'boolean') return false;
+    const previous = job.status;
+    const error = job.error;
+    job.status = { in_progress: paused ? 'paused' : 'downloading',
+      complete: 'completed', interrupted: 'failed', cancelled: 'cancelled' }[state];
+    browser.meter ??= new SpeedMeter(received, performance.now());
+    if (job.status === 'downloading' && previous !== 'downloading') browser.meter = new SpeedMeter(received, performance.now());
+    job.speed = job.status === 'downloading' ? browser.meter.measure(received, performance.now()) : 0;
+    job.received = received;
+    job.browserCanResume = canResume;
+    job.browserResumeUnsupported = state === 'interrupted' && !canResume;
+    if (typeof file === 'string' && path.isAbsolute(file)) job.directory = path.dirname(file);
+    job.error = state === 'interrupted' ? 'Chrome interrupted this download.' : null;
+    if (state === 'complete') {
+      try {
+        if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Missing Chrome destination.');
+        const stats = fs.lstatSync(file);
+        const needed = Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : job.total;
+        if (!stats.isFile() || stats.size !== needed) throw new Error('Unexpected file contents.');
+        job.output = file;
+        job.directory = path.dirname(file);
+        job.name = path.basename(file);
+        job.received = job.total = stats.size;
+      } catch {
+        job.status = 'failed';
+        job.error = 'Chrome finished the download, but ThiccPackets could not verify its saved file.';
+      }
+    }
+    if (previous !== job.status || error !== job.error) {
+      this.changed();
+      if (job.status === 'completed') this.emit('completed', { id, name: job.name, output: job.output, total: job.total, browser: true });
+    } else {
+      this.emit('progress', [this.describeJob(job)]);
+    }
+    return state === 'complete' || state === 'cancelled' || state === 'interrupted' && !canResume;
+  }
+
+  detachBrowserDownload(id, browser) {
+    if (this.browserDownloads.get(id) !== browser) return;
+    this.browserDownloads.delete(id);
+    const job = this.jobs.find(item => item.id === id);
+    if (!job) return;
+    if (['downloading', 'paused'].includes(job.status)) {
+      job.status = 'paused';
+      job.speed = 0;
+      job.error = 'The Chrome connection closed. Check the original download in Chrome.';
+      this.changed();
+    } else {
+      this.changed(false);
+    }
+  }
+
   async action(id, action, value) {
     const job = this.jobs.find(item => item.id === id);
     if (!job || job.finalizing) return;
+    if (job.browserId && ['pause', 'resume', 'cancel'].includes(action)) {
+      const browser = this.browserDownloads.get(id);
+      if (!browser) throw new Error('Check the original download in Chrome.');
+      return browser.command(action);
+    }
+    if (job.browserId && !['remove', 'category'].includes(action)) {
+      throw new Error('Chrome supplies this transfer. Only its browser controls are available.');
+    }
     const task = this.running.get(id);
     if (action === 'pause' && ['queued', 'downloading'].includes(job.status)) {
       job.status = 'paused';
@@ -441,6 +534,7 @@ class DownloadManager extends EventEmitter {
 
   async prepareReplacement(id, input) {
     const job = this.jobs.find(item => item.id === id);
+    if (job?.browserId) throw new Error('Check the original download in Chrome.');
     const eligible = () => job && ['paused', 'failed', 'queued', 'completed'].includes(job.status);
     if (!eligible()) throw new Error('Pause the transfer before checking a replacement link.');
     const task = this.running.get(id);
@@ -538,7 +632,7 @@ class DownloadManager extends EventEmitter {
     }
     if (start) {
       for (const job of this.jobs) {
-        if (job.status === 'paused' && (!id || job.queueId === id) && !this.pausedQueues.has(job.queueId)) job.status = 'queued';
+        if (!job.browserId && job.status === 'paused' && (!id || job.queueId === id) && !this.pausedQueues.has(job.queueId)) job.status = 'queued';
       }
     }
     this.changed();
@@ -583,7 +677,7 @@ class DownloadManager extends EventEmitter {
     }));
     while (this.running.size < this.settings.maxActive) {
       const job = this.jobs.reduceRight((best, item) => {
-        if (item.status !== 'queued' || this.running.has(item.id) || !(runnable.get(item.queueId) > 0)) return best;
+        if (item.browserId || item.status !== 'queued' || this.running.has(item.id) || !(runnable.get(item.queueId) > 0)) return best;
         return !best || item.priority > best.priority ? item : best;
       }, null);
       if (!job) break;
@@ -907,6 +1001,7 @@ class DownloadManager extends EventEmitter {
     this.stopping = true;
     clearInterval(this.clock);
     clearInterval(this.speedClock);
+    await Promise.allSettled(Array.from(this.browserDownloads.values(), browser => browser.close()));
     const tasks = Array.from(this.running.values());
     for (const [id, task] of this.running) {
       const job = this.jobs.find(item => item.id === id);

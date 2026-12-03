@@ -182,14 +182,15 @@
     <p id="detail-status" role="status"></p>
     <progress id="detail-progress" aria-label="Download progress"></progress>
     <p id="detail-resume-support" class="helper" hidden></p>
+    <p id="detail-browser" class="helper" hidden>Chrome supplies the transfer and chooses the save location. Keep Chrome open while it downloads.</p>
     <div id="detail-parts" class="segments" aria-label="Segment progress"></div>
     <div class="field-line"><label for="detail-category">Category</label><select id="detail-category"></select></div>
     <div class="field-line" id="detail-queue-field" hidden><label for="detail-queue">Queue</label><select id="detail-queue"></select></div>
     <p class="helper" id="detail-folder"></p>
-    <div class="field-line"><label for="detail-url">Source URL</label><input id="detail-url" type="url" maxlength="8000"></div>
-    <div class="field-line"><label for="detail-limit-enabled">Speed limit</label><input id="detail-limit-enabled" type="checkbox">
+    <div class="field-line" id="detail-url-field"><label for="detail-url">Source URL</label><input id="detail-url" type="url" maxlength="8000"></div>
+    <div class="field-line" id="detail-limit-field"><label for="detail-limit-enabled">Speed limit</label><input id="detail-limit-enabled" type="checkbox">
       <input id="detail-limit" type="number" step="any" min="0" aria-label="File speed limit"><select id="detail-limit-unit" aria-label="File speed limit unit"></select><button type="button" class="secondary" data-detail="speed">Apply</button></div>
-    <div class="field-line"><label for="detail-sha">SHA-256</label><input id="detail-sha" maxlength="64" spellcheck="false" placeholder="Expected checksum">
+    <div class="field-line" id="detail-sha-field"><label for="detail-sha">SHA-256</label><input id="detail-sha" maxlength="64" spellcheck="false" placeholder="Expected checksum">
       <button type="button" class="secondary" data-detail="checksum">Verify</button></div>
     <p id="detail-verified" class="helper" hidden></p>
     <p id="detail-error" class="error" role="alert" hidden></p>

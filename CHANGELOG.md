@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Opened matching Google Drive downloads in the desktop app while keeping the original, signed-in browser transfer. The progress window can pause, resume, or cancel that transfer and show the completed file.
+
 ## 0.4.2
 
 - Kept saved bytes when a download can no longer safely resume. Restarting from zero now requires confirmation.

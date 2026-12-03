@@ -28,19 +28,29 @@ func isBrowser(args []string) bool {
 }
 
 type request struct {
-	Type  string   `json:"type"`
-	URL   string   `json:"url"`
-	URLs  []string `json:"urls"`
-	Name  string   `json:"name"`
-	MIME  string   `json:"mime"`
-	Bytes int64    `json:"bytes"`
-	Later bool     `json:"later"`
+	Type      string   `json:"type"`
+	ID        string   `json:"id,omitempty"`
+	URL       string   `json:"url"`
+	URLs      []string `json:"urls"`
+	Name      string   `json:"name"`
+	MIME      string   `json:"mime"`
+	Bytes     int64    `json:"bytes"`
+	Later     bool     `json:"later"`
+	File      string   `json:"file,omitempty"`
+	State     string   `json:"state,omitempty"`
+	Received  int64    `json:"received"`
+	CanResume bool     `json:"canResume"`
+	Paused    bool     `json:"paused"`
+	Ack       string   `json:"ack,omitempty"`
+	Failed    bool     `json:"failed,omitempty"`
 }
 
 type response struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-	Count int    `json:"count,omitempty"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+	Count  int    `json:"count,omitempty"`
+	Action string `json:"action,omitempty"`
+	Serial string `json:"serial,omitempty"`
 }
 
 func readRequest(input io.Reader) (request, error) {
@@ -84,7 +94,7 @@ func validURL(rawURL string) bool {
 		(link.Scheme == "http" || link.Scheme == "https")
 }
 
-func launch(message request) response {
+func launch(message request, serve func(string, response)) response {
 	// Old extension builds submit a single URL.
 	if message.Type == "" {
 		message.Type = "queue"
@@ -100,9 +110,12 @@ func launch(message request) response {
 				return response{Error: "Use HTTP or HTTPS links without embedded credentials."}
 			}
 		}
-	case "capture":
+	case "capture", "drive":
 		if !validURL(message.URL) || message.Bytes < 64*1024 || len(message.Name) > 500 || len(message.MIME) > 200 {
 			return response{Error: "Chrome kept this download."}
+		}
+		if message.Type == "drive" && !validDrive(message) {
+			return response{Error: "Invalid Google Drive download."}
 		}
 	case "ping":
 	default:
@@ -145,11 +158,70 @@ func launch(message request) response {
 			if len(payload) > 4096 || json.Unmarshal(payload, &reply) != nil {
 				return response{Error: "The desktop app returned an invalid reply."}
 			}
+			if serve != nil && reply.OK {
+				serve(folder, reply)
+			}
 			return reply
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
 	return response{Error: "The desktop app did not respond. Install or reconnect ThiccPackets."}
+}
+
+func validDrive(message request) bool {
+	link, err := url.Parse(message.URL)
+	if err != nil || link.Scheme != "https" || (link.Host != "drive.google.com" && link.Host != "drive.usercontent.google.com") {
+		return false
+	}
+	if len(message.ID) != 64 {
+		return false
+	}
+	for _, character := range message.ID {
+		if !strings.ContainsRune("0123456789abcdef", character) {
+			return false
+		}
+	}
+	return message.Bytes <= 9007199254740991
+}
+
+func driveSession(input io.Reader, output io.Writer, folder string) {
+	status := filepath.Join(folder, "status.json")
+	commands := filepath.Join(folder, "command.json")
+	for counter := uint64(1); ; counter++ {
+		update, err := readRequest(input)
+		if err != nil || update.Type != "progress" || len(update.File) > 4096 || len(update.Ack) > 36 {
+			return
+		}
+		if _, err := os.Stat(filepath.Join(folder, "closed")); err == nil {
+			return
+		}
+		payload, err := json.Marshal(struct {
+			Sequence uint64  `json:"sequence"`
+			Update   request `json:"update"`
+		}{counter, update})
+		staged := filepath.Join(folder, "status.tmp")
+		if err != nil || os.WriteFile(staged, payload, 0600) != nil || os.Rename(staged, status) != nil {
+			return
+		}
+		reply := response{OK: true}
+		if payload, err := os.ReadFile(commands); err == nil {
+			_ = os.Remove(commands)
+			if len(payload) > 1024 || json.Unmarshal(payload, &reply) != nil {
+				return
+			}
+		}
+		writeResponse(output, reply)
+		if update.State == "complete" || update.State == "cancelled" || update.State == "interrupted" && !update.CanResume {
+			// Keep the final snapshot until the desktop acknowledges it.
+			for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+				if _, err := os.Stat(filepath.Join(folder, "done")); err == nil {
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			return
+		}
+	}
 }
 
 func main() {
@@ -162,5 +234,17 @@ func main() {
 		writeResponse(os.Stdout, response{Error: "Invalid message from Chrome."})
 		return
 	}
-	writeResponse(os.Stdout, launch(message))
+	if message.Type == "drive" {
+		sent := false
+		result := launch(message, func(folder string, reply response) {
+			sent = true
+			writeResponse(os.Stdout, reply)
+			driveSession(os.Stdin, os.Stdout, folder)
+		})
+		if !sent {
+			writeResponse(os.Stdout, result)
+		}
+		return
+	}
+	writeResponse(os.Stdout, launch(message, nil))
 }

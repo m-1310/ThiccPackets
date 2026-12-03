@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { downloadURL } = require('./downloads.cjs');
 
 const flag = '--thiccpackets-request=';
@@ -48,12 +49,91 @@ async function inspectDownload(manager, input, timeout) {
   }
 }
 
+class DriveSession {
+  constructor(folder, manager, request) {
+    this.folder = folder;
+    this.manager = manager;
+    this.key = request.id;
+    this.total = request.bytes;
+    this.sequence = 0;
+    this.seen = performance.now();
+  }
+
+  start(id) {
+    this.id = id;
+    this.poll();
+  }
+
+  async poll() {
+    if (this.closed) return;
+    try {
+      const file = path.join(this.folder, 'status.json');
+      const info = await fs.lstat(file);
+      if (!info.isFile() || info.nlink !== 1 || info.size > 16384) throw new Error('Invalid browser status.');
+      const { sequence, update } = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (this.closed) return;
+      if (Number.isSafeInteger(sequence) && sequence > this.sequence && update?.type === 'progress') {
+        this.sequence = sequence;
+        this.seen = performance.now();
+        if (this.pending && this.pending.serial === update.ack) {
+          const { resolve, reject } = this.pending;
+          this.pending = null;
+          if (update.failed) reject(new Error('Chrome could not apply this action.'));
+          else resolve();
+        }
+        if (this.manager.updateBrowserDownload(this.id, update)) {
+          await fs.writeFile(path.join(this.folder, 'done'), '', { flag: 'wx', mode: 0o600 }).catch(() => {});
+          this.close();
+          return;
+        }
+      }
+    } catch (error) {
+      if (!['ENOENT', 'EBUSY'].includes(error.code)) {
+        this.close();
+        return;
+      }
+    }
+    if (this.pending?.deadline < performance.now()) {
+      this.pending.reject(new Error('Chrome did not confirm the action. Check its Downloads page.'));
+      this.pending = null;
+    }
+    if (performance.now() - this.seen > 6000) this.close();
+    if (!this.closed) this.timer = setTimeout(() => this.poll(), 500).unref();
+  }
+
+  async command(action) {
+    if (this.closed || this.pending) throw new Error('Wait for Chrome to finish the current action.');
+    const serial = randomUUID();
+    return new Promise((resolve, reject) => {
+      this.pending = { serial, resolve, reject, deadline: performance.now() + 5000 };
+      const staged = path.join(this.folder, serial + '.tmp');
+      fs.writeFile(staged, JSON.stringify({ ok: true, action, serial }), { flag: 'wx', mode: 0o600 })
+        .then(() => fs.rename(staged, path.join(this.folder, 'command.json')))
+        .catch(() => {
+          fs.rm(staged, { force: true }).catch(() => {});
+          if (this.pending?.serial === serial) this.pending = null;
+          reject(new Error('Chrome is no longer connected to this transfer.'));
+        });
+    });
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.pending?.reject(new Error('Chrome closed this transfer.'));
+    if (this.id) this.manager.detachBrowserDownload(this.id, this);
+    return fs.writeFile(path.join(this.folder, 'closed'), '', { flag: 'wx', mode: 0o600 }).catch(() => {});
+  }
+}
+
 async function acceptBrowserRequest(input, manager, reveal) {
   let folder;
   try { folder = await validateFolder(input); } catch { return; }
   if (!folder) return;
   let reply;
   let presentation;
+  let session;
   try {
     const source = path.join(folder, 'request.json');
     const info = await fs.lstat(source);
@@ -63,6 +143,17 @@ async function acceptBrowserRequest(input, manager, reveal) {
     if (!Number.isSafeInteger(deadline) || remaining <= 0 || remaining > 15000) return;
     if (request.type === 'ping') {
       reply = { ok: true };
+    } else if (request.type === 'drive') {
+      const url = downloadURL(request.url);
+      if (url.protocol !== 'https:' || !['drive.google.com', 'drive.usercontent.google.com'].includes(url.host) ||
+          !/^[\da-f]{64}$/.test(request.id) || typeof request.name !== 'string' || !request.name || request.name.length > 500 ||
+          !Number.isSafeInteger(request.bytes) || request.bytes < 64 * 1024) throw new Error('Invalid Google Drive download.');
+      session = new DriveSession(folder, manager, request);
+      const id = manager.attachBrowserDownload(request, session);
+      if (!id) throw new Error('ThiccPackets already tracks this Chrome download.');
+      session.id = id;
+      reply = { ok: true };
+      presentation = [id, true];
     } else if (request.type === 'capture') {
       if (!Number.isSafeInteger(request.bytes) || request.bytes < 64 * 1024) throw new Error('The browser kept this download.');
       await inspectDownload(manager, request, Math.min(5500, remaining - 50));
@@ -86,8 +177,9 @@ async function acceptBrowserRequest(input, manager, reveal) {
   try {
     await fs.writeFile(staged, JSON.stringify(reply), { mode: 0o600, flag: 'wx' });
     await fs.rename(staged, path.join(folder, 'reply.json'));
+    if (reply.ok && session) session.start(session.id);
     if (presentation) reveal(...presentation);
-  } catch {}
+  } catch { session?.close(); }
 }
 
 module.exports = { requestPath, acceptBrowserRequest };

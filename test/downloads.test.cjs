@@ -6,9 +6,10 @@ const { createServer } = require('node:http');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomInt } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { DownloadManager, downloadURL, safeFilename } = require('../src/downloads.cjs');
+const { acceptBrowserRequest } = require('../src/browser-bridge.cjs');
 const { scheduleOpen } = require('../src/preferences.cjs');
 const { Bandwidth } = require('../src/bandwidth.cjs');
 const { rateBytes, normalizeLimit, formatRate, SpeedMeter } = require('../src/rates.js');
@@ -65,6 +66,53 @@ function streamResponse(request, response, body, etag, allowRange = true) {
   }, 15);
   response.once('close', () => clearInterval(timer));
 }
+
+test('the Drive mailbox controls a browser download and verifies its completed file', async t => {
+  const setup = await fixture(t, (_, response) => response.end());
+  const manager = setup.manager({ fetcher() { assert.fail('Drive must not be fetched a second time.'); } });
+  const digitsOnly = path.join(tmpdir(), 'thiccpackets-bridge-' + randomInt(1e11, 1e12));
+  await fs.mkdir(digitsOnly);
+  t.after(() => fs.rm(digitsOnly, { recursive: true, force: true }));
+  const payload = Buffer.alloc(90000, 44);
+  const file = path.join(digitsOnly, 'drive.zip');
+  const request = { type: 'drive', url: 'https://drive.usercontent.google.com', id: 'a'.repeat(64),
+    name: 'drive.zip', bytes: payload.length };
+  await fs.writeFile(path.join(digitsOnly, 'request.json'), JSON.stringify({ deadline: Date.now() + 10000, request }));
+  let presentation;
+  await acceptBrowserRequest(digitsOnly, manager, (...args) => { presentation = args; });
+  const [id, reveal] = presentation;
+  assert.equal(reveal, true);
+  assert.equal(manager.jobs[0].url, null);
+  let sequence = 0;
+  async function progress(state, values) {
+    const staged = path.join(digitsOnly, 'next.json');
+    await fs.writeFile(staged, JSON.stringify({ sequence: ++sequence,
+      update: { type: 'progress', state, received: 40000, canResume: true, ...values } }));
+    await fs.rename(staged, path.join(digitsOnly, 'status.json'));
+  }
+  await progress('in_progress');
+  await until(() => manager.jobs[0].received === 40000);
+  const pause = manager.action(id, 'pause');
+  const command = await until(() => fs.readFile(path.join(digitsOnly, 'command.json'), 'utf8').then(JSON.parse, () => null));
+  assert.equal(command.action, 'pause');
+  await progress('in_progress', { paused: true, ack: command.serial });
+  await pause;
+  assert.equal(manager.jobs[0].status, 'paused');
+  const resume = manager.action(id, 'resume');
+  const resumed = await until(async () => {
+    const next = await fs.readFile(path.join(digitsOnly, 'command.json'), 'utf8').then(JSON.parse, () => null);
+    return next?.action === 'resume' ? next : null;
+  });
+  await progress('in_progress', { received: 50000, ack: resumed.serial });
+  await resume;
+  await fs.writeFile(file, payload);
+  await progress('complete', { file, bytes: payload.length, received: payload.length, canResume: false });
+  const completed = await until(() => manager.jobs[0].status === 'completed' && manager.jobs[0]);
+  assert.equal(completed.output, file);
+  assert.deepEqual(await fs.readFile(completed.output), payload);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(digitsOnly, 'reply.json'), 'utf8')), { ok: true });
+  assert.doesNotMatch(await fs.readFile(setup.database, 'utf8'), /https:\/\/drive/);
+});
 
 test('resume survives relaunch, validates ranges and avoids overwriting files', async t => {
   const body = Buffer.from(Array.from({ length: 650000 }, (_, index) => index % 239));

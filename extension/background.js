@@ -9,6 +9,11 @@ const checking = new Set();
 const changedDuringCheck = new Set();
 const attempted = new Set();
 
+function isDrive(url) {
+  return url.protocol === 'https:' &&
+    ['drive.google.com', 'drive.usercontent.google.com'].includes(url.host);
+}
+
 browserAPI.runtime.onInstalled.addListener(() => {
   browserAPI.contextMenus.removeAll().then(() => browserAPI.contextMenus.create({
     id: 'send-link', title: 'Send to ThiccPackets', contexts: ['link', 'image', 'audio', 'video']
@@ -110,7 +115,7 @@ function excluded(host, domains) {
 }
 
 function captureCandidate(item, settings) {
-  if (!item || item.state !== 'in_progress' || item.paused || item.incognito || item.byExtensionId ||
+  if (!item || item.state !== 'in_progress' || item.incognito || item.byExtensionId ||
       item.danger !== 'safe' || !Number.isSafeInteger(item.totalBytes) || item.totalBytes < 64 * 1024) return null;
   try {
     const url = directLink(item.finalUrl || item.url);
@@ -120,9 +125,76 @@ function captureCandidate(item, settings) {
     const name = item.filename?.split(/[\\/]/).at(-1) || url.pathname.split('/').at(-1);
     const matching = tokens(settings.types).some(extension => name.toLowerCase().endsWith('.' + extension));
     if (!matching) return null;
-    return { type: 'capture', url: url.href, name, bytes: item.totalBytes, mime: item.mime || '' };
+    const type = isDrive(url) && browserAPI.runtime.connectNative ? 'drive' : 'capture';
+    if (type !== 'drive' && item.paused) return null;
+    return { type, url: url.href, name, bytes: item.totalBytes, mime: item.mime || '' };
   } catch {
     return null;
+  }
+}
+
+async function followDriveDownload(item, message, onReady) {
+  const identity = [item.id, item.startTime, message.url, message.bytes].join('\n');
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  message.id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const port = browserAPI.runtime.connectNative(HOST);
+  let pending;
+  let disconnected = false;
+  port.onMessage.addListener(reply => pending?.resolve(reply));
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    pending?.reject(new Error(browserAPI.runtime.lastError?.message || 'Desktop connection closed.'));
+  });
+  async function exchange(payload) {
+    if (disconnected) throw new Error('Desktop connection closed.');
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        pending = { resolve, reject };
+        timer = setTimeout(() => reject(new Error('Desktop connection timed out.')), 14000);
+        port.postMessage(payload);
+      });
+    } finally {
+      clearTimeout(timer);
+      pending = null;
+    }
+  }
+  try {
+    if (!(await exchange({ ...message, url: new URL(message.url).origin }))?.ok) return;
+    onReady();
+    let ack = '';
+    let failed = false;
+    for (;;) {
+      const [current] = await browserAPI.downloads.search({ id: item.id });
+      if (!current || current.incognito) return;
+      if (!['safe', 'deepScannedSafe'].includes(current.danger)) {
+        if (current.state !== 'in_progress') return;
+        await new Promise(resolve => setTimeout(resolve, 700));
+        continue;
+      }
+      const state = current.error === 'USER_CANCELED' ? 'cancelled' : current.state;
+      const reply = await exchange({ type: 'progress', state,
+        file: current.filename || '',
+        bytes: current.state === 'complete' ? current.fileSize : 0,
+        received: current.bytesReceived, canResume: current.canResume,
+        paused: current.paused, ack, failed });
+      if (state === 'complete' || state === 'cancelled' || state === 'interrupted' && !current.canResume) {
+        // Keep the port alive for the desktop to read the final snapshot.
+        await new Promise(resolve => setTimeout(resolve, 5500));
+        return;
+      }
+      let handled = false;
+      if (reply?.serial && ['pause', 'resume', 'cancel'].includes(reply.action)) {
+        handled = true;
+        ack = reply.serial;
+        failed = false;
+        try { await browserAPI.downloads[reply.action](item.id); }
+        catch { failed = true; }
+      }
+      await new Promise(resolve => setTimeout(resolve, handled ? 50 : 700));
+    }
+  } finally {
+    if (!disconnected) port.disconnect();
   }
 }
 
@@ -142,6 +214,12 @@ async function automaticCapture(id) {
     if (!message) return;
     attempted.add(id);
     if (attempted.size > 800) attempted.delete(attempted.values().next().value);
+    if (message.type === 'drive') {
+      let connected = false;
+      followDriveDownload(item, message, () => { connected = true; })
+        .catch(() => {}).finally(() => { if (!connected) attempted.delete(id); });
+      return;
+    }
     await browserAPI.downloads.pause(id);
     paused = true;
     await sendNative(message);
@@ -170,6 +248,15 @@ function listenForDownloads() {
 }
 
 listenForDownloads();
+if (browserAPI.downloads && browserAPI.runtime.connectNative) {
+  browserAPI.downloads.search({ state: 'in_progress' }).then(items => {
+    for (const item of items) {
+      try {
+        if (isDrive(directLink(item.finalUrl || item.url))) onCreated(item);
+      } catch {}
+    }
+  }).catch(() => {});
+}
 browserAPI.permissions.onAdded.addListener(added => {
   if (added.permissions?.includes('downloads')) listenForDownloads();
 });

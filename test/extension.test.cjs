@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { createContext, runInContext } = require('node:vm');
+const { webcrypto } = require('node:crypto');
 const { extensionFiles } = require('../scripts/build-extension.cjs');
 
 test('all browser variants include the required scripts and matching native permissions', () => {
@@ -73,4 +74,51 @@ test('automatic capture retries when the download gains metadata during the firs
   resolveFirstSearch();
   await initial;
   assert.deepEqual(changes, ['pause', 'capture:example.msi', 'cancel']);
+});
+
+test('Drive uses the original browser transfer and never sends its signed URL', async () => {
+  const variants = extensionFiles('chrome');
+  const item = { id: 18, state: 'in_progress', danger: 'safe', totalBytes: 90000, bytesReceived: 40000,
+    filename: 'drive.zip', url: 'https://drive.usercontent.google.com/download?token=fixture-private' };
+  const events = [];
+  const event = { addListener() {}, hasListener: () => false };
+  let receive;
+  let disconnected;
+  const finished = new Promise(resolve => { disconnected = resolve; });
+  const port = {
+    onMessage: { addListener(listener) { receive = listener; } },
+    onDisconnect: event,
+    postMessage(message) {
+      events.push(message);
+      if (message.type === 'progress' && !item.paused) return receive({ ok: true, action: 'pause', serial: '1' });
+      receive({ ok: true });
+    },
+    disconnect: disconnected
+  };
+  const browser = {
+    runtime: { id: 'fixture', onInstalled: event, onMessage: event, connectNative() { return port; } },
+    contextMenus: { onClicked: event }, permissions: { onAdded: event },
+    storage: { local: { async get() { return { settings: { capture: true } }; } } },
+    downloads: { onCreated: event, onChanged: event,
+      async search(query) { return query.state ? [] : [{ ...item }]; },
+      async pause() {
+        item.paused = true;
+        item.state = 'complete';
+        item.fileSize = 90000;
+        item.bytesReceived = 90000;
+      },
+      async cancel() { assert.fail('Must keep the original Drive request.'); }
+    }
+  };
+  const worker = createContext({ browser, URL, console, crypto: webcrypto, TextEncoder, Uint8Array, clearTimeout,
+    setTimeout: (callback, delay) => setTimeout(callback, delay >= 14000 ? delay : 0) });
+  for (const name of ['capture-settings.js', 'background.js']) runInContext(variants[name].toString(), worker);
+  await runInContext('automaticCapture(18)', worker);
+  await finished;
+  assert.deepEqual(events.map(message => message.type), ['drive', 'progress', 'progress']);
+  assert.equal(events[0].url, 'https://drive.usercontent.google.com');
+  assert.match(events[0].id, /^[\da-f]{64}$/);
+  assert.equal(events[1].received, 40000);
+  assert.equal(events[2].state, 'complete');
+  assert.equal(events[2].ack, '1');
 });

@@ -113,7 +113,7 @@ function updateRow(row, job) {
   name.title = job.output || job.directory || job.name;
   const queue = state.queues?.find(item => item.id === job.queueId);
   host.textContent = job.host + ' · ' + categoryLabel(job.category) +
-    (queue && queue.id !== 'main' ? ' · ' + queue.label : '');
+    (job.browser ? ' · Chrome transfer' : queue && queue.id !== 'main' ? ' · ' + queue.label : '');
   const percent = job.status === 'completed' ? 100 : job.total ? Math.min(99, Math.floor(job.received * 100 / job.total)) : 0;
   progress.value = percent;
   progress.setAttribute('aria-label', job.name + ' progress');
@@ -132,13 +132,17 @@ function updateRow(row, job) {
   if (['unsupported', 'unverifiable'].includes(job.resumeSupport)) {
     status.lastChild.textContent = [status.lastChild.textContent, 'Resume unavailable'].filter(Boolean).join(' · ');
   }
-  const signature = job.status + ':' + job.phase + ':' + job.name;
+  const signature = [job.status, job.phase, job.name, job.browserConnected, job.browserCanResume].join(':');
   if (actions.dataset.signature === signature) return;
   const focusedAction = actions.contains(document.activeElement) ? document.activeElement.dataset.action : null;
   actions.dataset.signature = signature;
   const buttons = [];
-  if (['downloading', 'queued'].includes(job.status) && job.phase !== 'verifying') buttons.push(actionButton(job, 'pause', 'Pause', 'pause'));
-  if (['paused', 'failed'].includes(job.status)) buttons.push(actionButton(job, 'resume', job.status === 'failed' ? 'Retry' : 'Resume', 'resume'));
+  if (['downloading', 'queued'].includes(job.status) && job.phase !== 'verifying' && (!job.browser || job.browserConnected)) {
+    buttons.push(actionButton(job, 'pause', 'Pause', 'pause'));
+  }
+  if (['paused', 'failed'].includes(job.status) && (!job.browser || (job.browserConnected && job.browserCanResume))) {
+    buttons.push(actionButton(job, 'resume', job.status === 'failed' ? 'Retry' : 'Resume', 'resume'));
+  }
   if (job.status === 'completed') buttons.push(actionButton(job, 'reveal', 'Show in folder', 'folder'));
   buttons.push(actionButton(job, 'details', 'Download details', 'more', true));
   actions.replaceChildren(...buttons);
@@ -637,7 +641,8 @@ function presentTransfer() {
   if (!pendingTransfer) return;
   const job = state.jobs.find(item => item.id === pendingTransfer);
   if (!job) return;
-  if (!['queued', 'downloading'].includes(job.status) || (detailsDialog.open && detailsId === job.id)) {
+  if ((!['queued', 'downloading'].includes(job.status) && !(job.browserConnected && job.status === 'paused')) ||
+      (detailsDialog.open && detailsId === job.id)) {
     pendingTransfer = null;
     return;
   }
@@ -654,6 +659,9 @@ function refreshDetails() {
   }
   $('#detail-name').textContent = job.name;
   $('#detail-folder').textContent = job.output || job.directory || '';
+  $('#detail-browser').hidden = !job.browser;
+  for (const selector of ['#detail-url-field', '#detail-limit-field', '#detail-sha-field']) $(selector).hidden = job.browser;
+  $('#detail-queue-field').hidden = job.browser || state.queues.length <= 1;
   const transferred = bytes(job.received) + (job.total === null ? '' : ' of ' + bytes(job.total));
   const connections = job.segmentCount ? ' · ' + job.segmentCount + (job.segmentCount === 1 ? ' segment' : ' segments') : '';
   const status = job.status === 'failed' && job.resumeBlocked ? 'Resume blocked' : phases[job.phase] || labels[job.status] || 'Downloading';
@@ -685,15 +693,18 @@ function refreshDetails() {
     indicator.value = job.segments[index].received;
   });
   const finished = ['completed', 'cancelled'].includes(job.status);
-  const replace = ['queued', 'paused', 'failed', 'completed'].includes(job.status);
-  $('[data-detail="pause"]').hidden = !['queued', 'downloading'].includes(job.status) || job.phase === 'verifying';
+  const replace = !job.browser && ['queued', 'paused', 'failed', 'completed'].includes(job.status);
+  $('[data-detail="copy"]').hidden = job.browser;
+  $('[data-detail="pause"]').hidden = !['queued', 'downloading'].includes(job.status) || job.phase === 'verifying' ||
+    (job.browser && !job.browserConnected);
   const resume = $('[data-detail="resume"]');
-  resume.hidden = !['paused', 'failed'].includes(job.status) || !job.url;
+  resume.hidden = !['paused', 'failed'].includes(job.status) ||
+    (job.browser ? !(job.browserConnected && job.browserCanResume) : !job.url);
   resume.textContent = job.status === 'failed' ? 'Retry resume' : 'Resume';
   $('[data-detail="restart"]').hidden = !job.resumeBlocked || !['paused', 'failed'].includes(job.status) || !job.url;
   $('[data-detail="remove"]').hidden = !finished;
-  $('[data-detail="cancel"]').hidden = finished;
-  $('[data-detail="priority"]').hidden = !['queued', 'paused'].includes(job.status);
+  $('[data-detail="cancel"]').hidden = finished || (job.browser && !job.browserConnected);
+  $('[data-detail="priority"]').hidden = job.browser || !['queued', 'paused'].includes(job.status);
   $('[data-detail="url"]').hidden = !replace;
   $('[data-detail="open"]').hidden = job.status !== 'completed';
   $('[data-detail="checksum"]').disabled = job.status === 'downloading' || job.status === 'cancelled';
