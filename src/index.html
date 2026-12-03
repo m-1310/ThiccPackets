@@ -58,6 +58,7 @@
       <textarea id="batch-urls" rows="6" aria-label="Download URLs" aria-describedby="batch-hint add-error" placeholder="https://example.com/file[001-010].zip" hidden></textarea>
       <p id="batch-hint" class="helper" hidden>One link per line. Use [001-010] to add a numbered range.</p>
       <button type="button" class="text-button" id="batch-toggle">Paste multiple links</button>
+      <button type="button" class="secondary" id="add-drive">Choose from Google Drive</button>
       <div class="field-line"><label for="add-category">Category</label><select id="add-category"></select></div>
       <div class="field-line" id="add-queue-field" hidden><label for="add-queue">Queue</label><select id="add-queue"></select></div>
       <details id="add-hash-field"><summary>SHA-256 verification</summary><label for="add-hash">Expected checksum</label><input id="add-hash" maxlength="64" spellcheck="false" autocomplete="off"></details>
@@ -159,6 +160,8 @@
         <p class="helper">The extension can start ThiccPackets to receive a file. Enable automatic capture in the extension’s Browser settings.</p>
         <button type="button" class="primary" id="connect">Connect browser</button>
         <p id="chrome-result" role="status" hidden></p>
+        <div class="setting-row"><span>Direct Google Drive downloads</span><button type="button" class="secondary" id="configure-drive">Import OAuth client</button></div>
+        <p id="drive-result" role="status" hidden></p>
       </section>
       <section data-pane="updates" hidden>
         <div class="setting-row"><span>Installed version</span><strong id="installed-version"></strong></div>

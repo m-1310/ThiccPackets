@@ -59,6 +59,6 @@ Use `npm run build:win` on Windows or `npm run build:mac` on macOS. [Build and s
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 
-ThiccPackets handles direct HTTP(S) resources. Browser session credentials stay in the browser. Firefox packages are temporary developer installations unless Mozilla signs them. The interface is currently English. See the [verification matrix](docs/testing.md) for platform and browser test coverage.
+ThiccPackets handles direct HTTP(S) resources and [Google Drive files selected through Google Picker](docs/google-drive.md). Browser session credentials stay in the browser. Firefox packages are temporary developer installations unless Mozilla signs them. The interface is currently English. See the [verification matrix](docs/testing.md) for platform and browser test coverage.
 
 [MIT License](LICENSE)

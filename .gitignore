@@ -23,6 +23,9 @@ graphify-out/
 *.part.*
 transfers.json
 transfers.json.tmp
+drive-auth.json
+drive-auth.json.tmp
+client_secret*.json
 native-messaging/
 coverage/
 .DS_Store

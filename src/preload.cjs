@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('thiccpackets', {
   queue: (start, id) => ipcRenderer.invoke('downloads:queue', start, id),
   directory: (draft, current) => ipcRenderer.invoke('downloads:directory', draft, current),
   connectChrome: browser => ipcRenderer.invoke('chrome:connect', browser),
+  chooseDrive: options => ipcRenderer.invoke('drive:choose', options),
+  configureDrive: () => ipcRenderer.invoke('drive:configure'),
   checkLink: (id, url) => ipcRenderer.invoke('downloads:replacement-check', id, url),
   applyLink: (id, token, mode) => ipcRenderer.invoke('downloads:replacement-apply', id, token, mode),
   clearCompleted: () => ipcRenderer.invoke('downloads:clear'),

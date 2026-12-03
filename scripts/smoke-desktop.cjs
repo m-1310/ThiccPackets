@@ -93,6 +93,9 @@ async function smoke() {
     assert.equal(initial.directory, standard);
     assert.equal(initial.settings.speedUnit, 'MB/s');
     assert(path.isAbsolute(standard));
+    assert(await evaluate('document.querySelector("#add").click(); document.querySelector("#add-dialog").open && ' +
+      'typeof window.thiccpackets.chooseDrive === "function" && document.querySelector("#add-drive").textContent.includes("Google Drive")'));
+    await evaluate('document.querySelector("#add-dialog .close").click()');
     if (process.platform === 'darwin') assert.equal(standard, path.join(os.homedir(), 'Downloads'));
     const directory = path.join(root, 'files');
     await evaluate('window.thiccpackets.configure({notifications:false},' + JSON.stringify(directory) + ')');

@@ -311,6 +311,43 @@ $('#add').addEventListener('click', openAdd);
 urlField.addEventListener('input', clearAddError);
 batchField.addEventListener('input', clearAddError);
 $('#batch-toggle').addEventListener('click', () => toggleBatch(batchField.hidden));
+$('#add-drive').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  clearAddError();
+  try {
+    const result = await api.chooseDrive({ category: $('#add-category').value, queue: $('#add-queue').value || 'main' });
+    if (!result) return;
+    if (result.count) {
+      addForm.reset();
+      addDialog.close();
+      toggleBatch(false);
+      if (view === 'completed') document.querySelector('[data-view="all"]').click();
+    }
+    if (result.skipped) toast('Drive skipped ' + result.skipped + ' unavailable file(s) or Google document(s).');
+  } catch (error) {
+    $('#add-error').textContent = errorText(error);
+    $('#add-error').hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('#configure-drive').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const result = $('#drive-result');
+  button.disabled = true;
+  try {
+    if (await api.configureDrive()) {
+      result.textContent = 'Google Drive client imported. Select files from Add download.';
+      result.hidden = false;
+    }
+  } catch (error) {
+    result.textContent = errorText(error);
+    result.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
 $('#search').addEventListener('input', () => render());
 $('#filter-category').addEventListener('change', () => render());
 $('#filter-queue').addEventListener('change', () => render());
@@ -660,7 +697,8 @@ function refreshDetails() {
   $('#detail-name').textContent = job.name;
   $('#detail-folder').textContent = job.output || job.directory || '';
   $('#detail-browser').hidden = !job.browser;
-  for (const selector of ['#detail-url-field', '#detail-limit-field', '#detail-sha-field']) $(selector).hidden = job.browser;
+  $('#detail-url-field').hidden = job.browser || job.drive;
+  for (const selector of ['#detail-limit-field', '#detail-sha-field']) $(selector).hidden = job.browser;
   $('#detail-queue-field').hidden = job.browser || state.queues.length <= 1;
   const transferred = bytes(job.received) + (job.total === null ? '' : ' of ' + bytes(job.total));
   const connections = job.segmentCount ? ' · ' + job.segmentCount + (job.segmentCount === 1 ? ' segment' : ' segments') : '';
@@ -693,8 +731,8 @@ function refreshDetails() {
     indicator.value = job.segments[index].received;
   });
   const finished = ['completed', 'cancelled'].includes(job.status);
-  const replace = !job.browser && ['queued', 'paused', 'failed', 'completed'].includes(job.status);
-  $('[data-detail="copy"]').hidden = job.browser;
+  const replace = !job.browser && !job.drive && ['queued', 'paused', 'failed', 'completed'].includes(job.status);
+  $('[data-detail="copy"]').hidden = job.browser || job.drive;
   $('[data-detail="pause"]').hidden = !['queued', 'downloading'].includes(job.status) || job.phase === 'verifying' ||
     (job.browser && !job.browserConnected);
   const resume = $('[data-detail="resume"]');

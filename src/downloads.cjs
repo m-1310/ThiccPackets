@@ -11,6 +11,7 @@ const { defaultSettings, normalizeSettings, matchCategory, scheduleOpen, hostLim
 const { Bandwidth } = require('./bandwidth.cjs');
 const { normalizeLimit, rateBytes, SpeedMeter } = require('./rates.js');
 const { sha256Value, fileHash, describeResource, compatibleResource, openResponse, responseChunks } = require('./verification.cjs');
+const { driveFileURL, sameDriveFile } = require('./drive.cjs');
 
 function downloadURL(input) {
   if (typeof input !== 'string' || input.length > 8000) throw new Error('Enter a valid download link.');
@@ -157,12 +158,13 @@ function ensureDirectory(directory, verifyWrites = false) {
 }
 
 class DownloadManager extends EventEmitter {
-  constructor({ database, directory, concurrency = 3, fetcher = fetch, protector }) {
+  constructor({ database, directory, concurrency = 3, fetcher = fetch, protector, drive }) {
     super();
     this.database = database;
     this.directory = directory;
     this.fetcher = fetcher;
     this.protector = protector;
+    this.drive = drive;
     this.settings = defaultSettings(concurrency);
     this.bandwidth = new Bandwidth();
     this.queuePaused = false;
@@ -197,12 +199,17 @@ class DownloadManager extends EventEmitter {
         throw new Error('A transfer has an invalid storage location.');
       }
       job.part = path.join(job.root, '.thiccpackets-' + job.id + '.part');
+      if (job.driveCipher) {
+        try { job.drive = JSON.parse(this.protector?.decrypt(job.driveCipher)); } catch { job.drive = null; }
+        delete job.driveCipher;
+      }
       for (const key of ['url', 'resource']) {
         if (job[key + 'Cipher']) {
           try { job[key] = this.protector?.decrypt(job[key + 'Cipher']) ?? null; } catch { job[key] = null; }
         }
         delete job[key + 'Cipher'];
       }
+      if (job.drive && !job.url) job.url = driveFileURL(job.drive.id);
       for (const key of ['url', 'resource']) {
         if (!job[key]) continue;
         try { job[key] = downloadURL(job[key]).href; } catch { job[key] = null; }
@@ -220,6 +227,11 @@ class DownloadManager extends EventEmitter {
       if (job.status === 'cancelled') {
         this.removePartsSync(job);
         continue;
+      }
+      if (job.driveSource && !job.drive) {
+        job.url = null;
+        job.status = 'paused';
+        job.error = 'The Drive connection could not be loaded. Saved bytes were kept.';
       }
       if (job.browserId) {
         if (['downloading', 'paused'].includes(job.status)) {
@@ -241,7 +253,8 @@ class DownloadManager extends EventEmitter {
       if (job.status === 'downloading') job.status = this.settings.resumeInterrupted && job.url ? 'queued' : 'paused';
       if (!job.url) {
         job.status = 'paused';
-        job.error = 'The saved link is unavailable. Check a replacement link before resuming.';
+        job.error = job.driveSource ? 'The Drive connection could not be loaded. Saved bytes were kept.'
+          : 'The saved link is unavailable. Check a replacement link before resuming.';
       }
       job.finalizing = false;
       job.output = null;
@@ -257,6 +270,10 @@ class DownloadManager extends EventEmitter {
     const staged = this.database + '.tmp';
     const jobs = this.protector ? this.jobs.map(job => {
       const record = { ...job };
+      if (job.drive) {
+        delete record.drive;
+        record.driveCipher = this.protector.encrypt(JSON.stringify(job.drive)) ?? null;
+      }
       for (const key of ['url', 'resource']) {
         delete record[key];
         if (job[key]) record[key + 'Cipher'] = this.protector.encrypt(job[key]) ?? null;
@@ -291,6 +308,7 @@ class DownloadManager extends EventEmitter {
     return { id, name, host, status, total, received, speed, error, output, category, directory, retryAt,
       addedAt, url, priority, segmentCount, segments, queueId, phase, speedLimit, expectedSha256, verifiedSha256, resumeBlocked,
       browser: Boolean(job.browserId), browserConnected: this.browserDownloads.has(id), browserCanResume: Boolean(job.browserCanResume),
+      drive: Boolean(job.driveSource),
       resumeSupport: job.browserId ? job.browserResumeUnsupported ? 'unsupported' : null
         : resumeSupport(job, this.settings.verifyIntegrity) };
   }
@@ -347,7 +365,7 @@ class DownloadManager extends EventEmitter {
   }
 
   addBatch(input, { category, later = this.settings.startPaused, hint, queue = 'main',
-    duplicate = this.settings.duplicate, expectedSha256 } = {}, browser) {
+    duplicate = this.settings.duplicate, expectedSha256 } = {}, browser, drive) {
     if (!Array.isArray(input) || input.length === 0 || input.length > 200) throw new Error('Add 1 to 200 download links.');
     const urls = [...new Map(input.map(link => {
       const url = downloadURL(link);
@@ -379,6 +397,9 @@ class DownloadManager extends EventEmitter {
         Object.assign(job, { browserId: browser.key, status: 'downloading', total: browser.total, url: null });
         this.browserDownloads.set(id, browser);
       }
+      if (drive) {
+        Object.assign(job, { drive, driveSource: true, total: drive.size, host: 'drive.google.com' });
+      }
       job.directory = this.folderFor(job);
       jobs.push(job);
     }
@@ -386,6 +407,24 @@ class DownloadManager extends EventEmitter {
     this.changed();
     this.pump();
     return jobs.map(job => job.id);
+  }
+
+  addDriveFile(file, options = {}) {
+    const url = driveFileURL(file.id);
+    const existing = this.jobs.find(job => job.drive && ['queued', 'paused', 'failed', 'downloading'].includes(job.status) &&
+      sameDriveFile(job.drive, file));
+    if (existing) {
+      if (!this.running.has(existing.id)) {
+        existing.drive = file;
+        existing.status = options.later ? 'paused' : 'queued';
+        existing.error = null;
+        this.changed();
+        this.pump();
+      }
+      return existing.id;
+    }
+    return this.addBatch([url], { ...options, hint: file.name, duplicate: 'allow',
+      expectedSha256: file.sha256 }, undefined, file)[0];
   }
 
   attachBrowserDownload(input, browser) {
@@ -513,6 +552,7 @@ class DownloadManager extends EventEmitter {
       task?.bandwidth.setBytes(rateBytes(job.speedLimit));
     } else if (action === 'checksum' && job.status !== 'downloading') {
       const expected = sha256Value(value);
+      if (job.drive?.sha256 && expected !== job.drive.sha256) throw new Error('This file uses Google Drive’s SHA-256 checksum.');
       if (job.status === 'completed') {
         job.verifiedSha256 = await fileHash(job.output);
         job.error = expected && job.verifiedSha256 !== expected ? 'The saved file does not match the expected SHA-256.' : null;
@@ -535,6 +575,7 @@ class DownloadManager extends EventEmitter {
   async prepareReplacement(id, input) {
     const job = this.jobs.find(item => item.id === id);
     if (job?.browserId) throw new Error('Check the original download in Chrome.');
+    if (job?.driveSource) throw new Error('Choose the file again in Google Drive to restore access.');
     const eligible = () => job && ['paused', 'failed', 'queued', 'completed'].includes(job.status);
     if (!eligible()) throw new Error('Pause the transfer before checking a replacement link.');
     const task = this.running.get(id);
@@ -719,6 +760,11 @@ class DownloadManager extends EventEmitter {
       try {
         job.retryAt = 0;
         job.error = null;
+        if (job.drive && !job.ready) {
+          const probe = !job.segments && !job.received && !job.singleConnection && this.connectionCount(job) > 1;
+          if (!this.drive) throw new Error('Reconnect Google Drive to continue this download.');
+          this.running.get(job.id).driveRange = await this.drive.verify(job.drive, signal, probe);
+        }
         await this.transfer(job, signal);
         return;
       } catch (error) {
@@ -742,7 +788,9 @@ class DownloadManager extends EventEmitter {
       headers.Range = 'bytes=' + offset + '-' + (end ?? '');
       if (job.validator) headers['If-Range'] = job.validator;
     }
-    return openResponse(this.fetcher, job.url, { headers, signal, redirect: 'follow' }, this.settings.connectTimeout);
+    const fetcher = job.drive ? (_, init) => this.drive.download(job.drive, init, this.running.get(job.id)?.driveRange)
+      : this.fetcher;
+    return openResponse(fetcher, job.url, { headers, signal, redirect: 'follow' }, this.settings.connectTimeout);
   }
 
   async transfer(job, signal) {
@@ -792,7 +840,8 @@ class DownloadManager extends EventEmitter {
       } else {
         throw httpError(response);
       }
-      const name = filename(new URL(response.url || job.url), response.headers.get('content-disposition') ?? '');
+      const name = job.drive ? safeFilename(job.drive.name)
+        : filename(new URL(response.url || job.url), response.headers.get('content-disposition') ?? '');
       const metadata = describeResource(response, name, total, response.status === 206);
       if (offset && expected && metadata.sha256 && expected !== metadata.sha256) {
         throw blockedResume(job, 'The server reported a different file checksum.');
@@ -808,14 +857,14 @@ class DownloadManager extends EventEmitter {
       job.resource = response.url;
       if (offset && !metadata.sha256) metadata.sha256 = job.metadata?.sha256 || null;
       job.metadata = metadata;
-      job.validator = identityEncoding(response) ? validator(response.headers) : null;
+      job.validator = identityEncoding(response) ? job.drive ? strongETag(response.headers) : validator(response.headers) : null;
       job.total = total;
       job.received = offset;
       this.changed();
 
       const connections = this.connectionCount(job);
       if (!offset && !job.singleConnection && total >= 4 * 1024 ** 2 && connections > 1 &&
-          strongETag(response.headers) && /\bbytes\b/i.test(response.headers.get('accept-ranges') || '')) {
+          (strongETag(response.headers) || job.drive?.sha256) && /\bbytes\b/i.test(response.headers.get('accept-ranges') || '')) {
         const count = Math.min(connections * 3, Math.floor(total / (512 * 1024)));
         const width = Math.floor(total / count);
         const remainder = total % count;
@@ -923,7 +972,8 @@ class DownloadManager extends EventEmitter {
             if (response.status >= 400 && response.status !== 416) throw httpError(response);
             const range = contentRange(response);
             if (!range || range.start !== start || range.end !== part.end || range.total !== job.total ||
-                !sameResource(job, response) || strongETag(response.headers) !== job.validator) {
+                !sameResource(job, response) ||
+                (job.validator ? strongETag(response.headers) !== job.validator : !job.drive?.sha256)) {
               throw new UnsupportedRange('The server did not provide matching byte ranges.');
             }
             if (job.metadata) job.metadata.rangeSupport = 'verified';
@@ -961,6 +1011,10 @@ class DownloadManager extends EventEmitter {
     const stem = path.basename(job.name, ext);
     job.finalizing = true;
     const expected = job.expectedSha256 || job.resumeIntegrity || (this.settings.verifyIntegrity ? job.metadata?.sha256 : null);
+    if (job.drive && !job.drive.sha256) {
+      const signal = this.running.get(job.id)?.controller.signal;
+      await this.drive.verify(job.drive, signal, false);
+    }
     if (expected) {
       job.phase = 'verifying';
       this.changed(false);

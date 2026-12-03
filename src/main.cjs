@@ -8,6 +8,7 @@ const { defaultSettings } = require('./preferences.cjs');
 const { connectChrome } = require('./chrome.cjs');
 const { requestPath, acceptBrowserRequest } = require('./browser-bridge.cjs');
 const { checkUpdate } = require('./updates.cjs');
+const { DriveClient } = require('./drive.cjs');
 
 app.setName('ThiccPackets');
 app.enableSandbox();
@@ -15,6 +16,7 @@ if (process.platform === 'win32') app.setAppUserModelId('app.thiccpackets.deskto
 
 let window;
 let downloads;
+let drive;
 let tray;
 let closing = false;
 let shutdownComplete = false;
@@ -188,9 +190,11 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
   app.whenReady().then(() => {
     const protector = encryptedURLs();
     const standardDownloads = app.getPath('downloads');
+    drive = new DriveClient({ vault: path.join(app.getPath('userData'), 'drive-auth.json'), protector,
+      openBrowser: url => shell.openExternal(url) });
     downloads = new DownloadManager({
       database: path.join(app.getPath('userData'), 'transfers.json'),
-      directory: standardDownloads, protector
+      directory: standardDownloads, protector, drive
     });
     applyDesktopSettings(downloads.settings);
     downloads.on('change', state => window?.webContents.send('downloads:change', state));
@@ -232,6 +236,31 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
       const ids = downloads.addBatch(urls, options);
       showTransfer(ids[0]);
       return ids;
+    });
+    async function importDriveClient() {
+      const choice = await dialog.showOpenDialog(window, {
+        title: 'Import Google OAuth Desktop App client',
+        properties: ['openFile'],
+        filters: [{ name: 'Google OAuth client JSON', extensions: ['json'] }]
+      });
+      if (choice.canceled || !choice.filePaths.length) return false;
+      const file = choice.filePaths[0];
+      if ((await fs.stat(file)).size > 65536) throw new Error('Choose the downloaded Google OAuth client JSON.');
+      let config;
+      try { config = JSON.parse(await fs.readFile(file, 'utf8')); }
+      catch { throw new Error('Choose a valid Google OAuth client JSON.'); }
+      drive.configure(config);
+      return true;
+    }
+    handle('drive:configure', importDriveClient);
+    handle('drive:choose', async options => {
+      if (!drive.client && !await importDriveClient()) return null;
+      const { files, skipped } = await drive.choose();
+      const ids = files.map(file => downloads.addDriveFile(file, {
+        category: options?.category, queue: options?.queue || 'main', later: downloads.settings.startPaused
+      }));
+      showTransfer(ids[0]);
+      return { count: ids.length, skipped };
     });
     handle('downloads:settings', (settings, directory) => {
       downloads.configure(settings, directory);
@@ -346,6 +375,7 @@ if (!app.requestSingleInstanceLock(command(process.argv))) {
     event.preventDefault();
     if (closing) return;
     closing = true;
+    drive.shutdown.abort();
     downloads.shutdown().catch(error => {
       dialog.showErrorBox('Could not save downloads', error.message);
     }).finally(() => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- Added direct Google Drive downloads for stored files selected through Google Picker. Direct transfers use the desktop engine’s speed limits, integrity checks, and split connections when Drive verifies byte ranges.
+- Added local import of a Google OAuth Desktop App client and protected storage for Drive authorization.
+
 ## 0.4.3
 
 - Opened matching Google Drive downloads in the desktop app while keeping the original, signed-in browser transfer. The progress window can pause, resume, or cancel that transfer and show the completed file.
